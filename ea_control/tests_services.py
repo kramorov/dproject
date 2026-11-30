@@ -21,6 +21,7 @@ from ea_control.services.cu_rules import apply_rules
 from ea_control.services.cu_unit_matrix import (MatrixValidationError,
                                                 apply_unit_matrix_changes,
                                                 apply_unit_rule_changes,
+                                                apply_option_conditions,
                                                 build_unit_matrix)
 
 
@@ -601,6 +602,41 @@ class CuUnitMatrixServiceTests(TestCase):
         # текущий БУ (CU_BASIC) автоматически добавлен в список
         self.assertIn('CU_BASIC', rule.when_value)
         self.assertIn('CU_INT', rule.when_value)
+
+    def test_apply_option_conditions_roundtrip(self):
+        # условная строка: «PROTOCOL ∈ {MB_RTU, PB_DP} → CHANNEL_01 = std»
+        proto = CuSlot.objects.get(code='PROTOCOL')
+        target = CuSlotOption.objects.get(
+            code='BUS_CONTROLS_OPTIONS_CHANNEL_01')
+        mbrtu = CuSlotOption.objects.get(code='MB_RTU')
+        pb = CuSlotOption.objects.get(code='PB_DP')
+        saved = apply_option_conditions(self.basic, [{
+            'option_id': target.id,
+            'conditions': [{'when_slot': proto.id, 'when_operator': 'in',
+                            'when_options': [mbrtu.id, pb.id],
+                            'availability': 'std', 'priority': 0}],
+        }])
+        self.assertEqual(saved, 1)
+        m = build_unit_matrix(self.basic)
+        opt = next(o for o in next(
+            s for s in m['slots']
+            if s['code'] == 'BUS_CONTROLS_OPTIONS')['options']
+            if o['code'] == 'BUS_CONTROLS_OPTIONS_CHANNEL_01')
+        self.assertEqual(len(opt['conditions']), 1)
+        c = opt['conditions'][0]
+        self.assertEqual(c['when_slot_code'], 'PROTOCOL')
+        self.assertEqual(c['availability'], 'std')
+        self.assertEqual(set(c['when_options']), {mbrtu.id, pb.id})
+        # очистка (пустой список) удаляет условие
+        saved = apply_option_conditions(self.basic, [{
+            'option_id': target.id, 'conditions': []}])
+        self.assertEqual(saved, 1)
+        m = build_unit_matrix(self.basic)
+        opt = next(o for o in next(
+            s for s in m['slots']
+            if s['code'] == 'BUS_CONTROLS_OPTIONS')['options']
+            if o['code'] == 'BUS_CONTROLS_OPTIONS_CHANNEL_01')
+        self.assertEqual(opt['conditions'], [])
 
 
 class CuPackageServiceTests(TestCase):

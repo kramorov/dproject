@@ -6,55 +6,66 @@
 
 ---
 
-## Статус и незавершённые шаги (handoff 2026-11-27)
+## Статус и незавершённые шаги (handoff 2026-11-30)
 
 ### Выполнено и закоммичено
 
 - **§6.6** (п.1/п.2/п.4/п.5) + ревизия канон-тестов `ea_control` — коммит
-  `000422ee`. Тесты `ea_control` зелёные, `assertNumQueries` 36/15/15.
+  `000422ee`.
 - **§5.1** — перенос абстракций паттерна из `ea_control/models/abstract.py` в
-  `core/models/config_pattern.py` (+ реэкспорт из `core.models`, удалён
-  `ea_control/models/abstract.py`). Коммит `e8f58125`.
-- **§5.10 (частично)** — два блокера fresh-миграций исправлены и закоммичены
-  (`e8f58125`):
-  1. `core/wizard_filter_registry.py` — `_get_ct_id` больше не падает при
-     отсутствии `django_content_type` на свежей БД (ловит `OperationalError`/
-     `ProgrammingError`);
-  2. `pa_controls/migrations/0050` — словари (`ContactForm`/`ContactState`/
-     `SignalType`/`LimitSwitchSensorVariety`) создаются `get_or_create` внутри
-     миграции (на свежей БД их нет → было `NOT NULL contact_form_id`).
-- **Микрооптимизации** — оценены и отложены (не окупаются, зафиксировано в
-  «Выполнено 2026-11-27» ниже).
+  `core/models/config_pattern.py` (+ реэкспорт из `core.models`). Коммит
+  `e8f58125`.
+- **§5.10 (частично)** — два блокера fresh-миграций
+  (`core/wizard_filter_registry.py`, `pa_controls/0050`) — коммит `e8f58125`.
+- **§5.10 фикс `pneumatic_actuators/0068`** — коммит `d0417ef2`
+  (historical-модель + фиксированный список полей). Верифицирован полным
+  fresh-`migrate` 2026-11-30.
+- **Микрооптимизации** — оценены и отложены (не окупаются).
 
-### Незакоммичено (в работе)
+### Незакоммичено (в работе, 2026-11-30)
 
-- `pneumatic_actuators/migrations/0068` — **не проверено**: `recompute_config_hash`
-  переписан с live-модели (`item.compute_config_hash()` по live
-  `config_hash_fields`, где есть ещё не созданная на шаге 0068 колонка `stroke`)
-  на historical-модель (`apps.get_model`) + фиксированный список полей 0068
-  (без `stroke`). Прогон `migrate` был прерван — фикс НЕ верифицирован.
+- **§5.10** — `options/models.py`: `encoding=std_coating.code` →
+  `encoding=std_coating.code or ''` (в свежей БД `BodyCoatingOption.code`
+  NULL → `NOT NULL`; единственное небезопасное `encoding=<dict>.code`).
+- **§6 (условные строки матрицы — редактор условий)** — полный стек:
+  - бэкенд `ea_control/services/cu_unit_matrix.py`: `_conditional_rows`,
+    `build_unit_matrix` отдаёт `conditions` у каждой опции,
+    `apply_option_conditions` (замена условий опции целиком); API
+    `unit-matrix/save/` принимает `condition_changes`;
+  - фронт `EaControlUnitsEditor.vue` («Редактор доступных опций»): у каждой
+    опции кнопка «⛭ условие» → попап «когда слот-источник ∈ опции → опция =
+    std/opt/na» (+ приоритет);
+  - фронт `EaControlAdminPage.vue` + `DictEditor.vue`: поля
+    `when_slot`/`when_operator`/`when_options` во вкладке «Матрица» + фикс
+    пустого `when_operator` (`blank` → `''`);
+  - тест `test_apply_option_conditions_roundtrip` в `tests_services.py`.
+  Проверено: `ea_control` 145/145, `npm run build` OK; резолвер применяет
+  «PROTOCOL ∈ {MB_RTU, PB_DP} → BUS_CONTROLS_OPTIONS_CHANNEL_01 = std»;
+  редактор условий визуально проверен пользователем — работает.
+- **ea-constructor учитывает условные строки** — `/admin/ea-constructor`:
+  `_control_unit_package` передаёт `snapshot=control_unit_snapshot` в
+  `build_package`; `options` принимает `control_unit_snapshot` (JSON в query);
+  фронт `App.vue` перезапрашивает пакет БУ при изменении снимка (debounce).
+  Проверено: `electric_actuators` 21/21, `npm run build` OK.
+- §5.9 (список профильных правил show/hide) — сделано ошибочно и откачено
+  (`git checkout`): нужны были условные строки §6, а не список профильных
+  правил.
 
 ### Незавершённые шаги (порядок)
 
-1. **§5.10 — продолжить починку fresh-миграций.** Прогнать полный
-   `python manage.py migrate` на scratch-БД (см. ниже команду), проверить, что
-   `pneumatic_actuators/0068` прошёл; дальше фиксить следующие сломанные
-   звенья итеративно (каждый прогон ~8–11 мин; контрольная точка — полный
-   `migrate` до конца + тест `electric_actuators` на свежей БД). Команда
-   воспроизведения: удалить `scratch_migrate.sqlite3` и
-   `$env:DB_PATH = 'scratch_migrate.sqlite3'; python manage.py migrate --noinput`.
-2. **§5.9 — правила: список с приоритетом.** Требует РЕШЕНИЯ пользователя:
-   полно-стековая задача (бэкенд-редактор `cu_unit_matrix` + Vue-фронт
-   «Редактор БУ»); сам док помечает её «кандидат после проверки — возможно,
-   сложность не понадобится». Бэкенд в одиночку делать нельзя (сломает текущий
-   фронт, ждущий одиночный `rule`).
-3. **Визуальная проверка `/admin/ea-control`** — chrome-devtools/playwright
-   в сессии недоступны; сделать на машине с браузером.
+1. **Визуальная проверка остальных вкладок `/admin/ea-control`** (§4 п.2):
+   «Конфигуратор опций» (две карточки опций), «Превью БУ» (автоскрытие/
+   read-only), «Описание БУ», «Тест фильтров» (поток смены опции
+   модификации) — chrome-devtools/playwright в сессии недоступны; сделать
+   на машине с браузером.
 
-### Открытые вопросы (решение за пользователем)
+### Открытые вопросы (решено 2026-11-30)
 
-- Делать ли §5.9 (список правил с приоритетом) или отложить.
-- Продолжать ли §5.10 по одному блокеру (итеративно, долго).
+- §5.10 — контрольная точка = полный `migrate` до конца + тест
+  `electric_actuators` на копии рабочей БД (21/21). На свежей БД 2
+  data-dependent теста (`EquipmentType 'electric-actuator'`) падают — решено
+  «оставить как есть» (классификатор `EquipmentType` по «варианту C» не
+  сидится миграциями).
 
 ---
 
@@ -1569,10 +1580,14 @@ PROTOCOL) выражается условными строками `when_slot=CM
 - `GET /api/ea-control/package/` начинает принимать `snapshot` (JSON).
 - `CONTEXT_COORDINATES` удаляется; фронт перезапрашивает пакет с обновлённым
   `snapshot` (он у него уже есть).
-- **Авторинг — отдельная вкладка «Зависимости»**: таблица условных строк
-  «источник (слот + оператор + значение) → опция-цель → доступность +
-  приоритет», живой отчёт (висячие ссылки, циклы, несколько std, недостижимые
-  опции) и предпросмотр на тестовом снимке.
+- **Авторинг — реализовано 2026-11-30 в «Редакторе доступных опций»**
+  (target-centric, вместо отдельной вкладки «Зависимости»): у каждой опции
+  кнопка «⛭ условие» → попап «когда слот-источник ∈ значения → опция =
+  std/opt/na» (+ приоритет). Бэкенд: `build_unit_matrix` отдаёт `conditions`
+  у опции, `apply_option_conditions` (замена условий целиком), API
+  `unit-matrix/save/` принимает `condition_changes`. Отдельный «живой отчёт»
+  (висячие ссылки, циклы, несколько std, недостижимые опции) и предпросмотр
+  на тестовом снимке — не делались (кандидат на будущее).
 
 ### 6.6 Производительность под нагрузкой
 

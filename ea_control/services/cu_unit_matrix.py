@@ -84,6 +84,30 @@ def _profile_row_qs(control_unit, power_supply):
         power_supply=power_supply, mode=CuMatrixMode.BOTH)
 
 
+def _conditional_rows(control_unit):
+    """Условные строки матрицы (when_slot задан, slots.md §6) для БУ.
+
+    Возвращает {option_id: [CuMatrixEntry, ...]} — профильные условные строки
+    (скоуп пуст), где опция-цель получает доступность по условию
+    (``when_slot``/``when_options``), отсортированные по ``-priority`` и ``id``.
+    """
+    rows = (CuMatrixEntry.objects
+            .filter(control_unit=control_unit, when_slot__isnull=False,
+                    is_active=True,
+                    brand__isnull=True, model_line__isnull=True,
+                    body__isnull=True, model_line_item__isnull=True)
+            .exclude(slot__slot_kind=ConfigSlotKind.SUBTYPE)
+            .select_related('when_slot')
+            .prefetch_related('when_options'))
+    out = {}
+    for r in rows:
+        if r.option_id:
+            out.setdefault(r.option_id, []).append(r)
+    for lst in out.values():
+        lst.sort(key=lambda r: (-r.priority, r.id or 0))
+    return out
+
+
 def _control_unit_option_code(control_unit):
     """Код опции слота-селектора типа для типа БУ (значение в снимке/правилах)."""
     opt = (CuSlotOption.objects
@@ -146,6 +170,7 @@ def build_unit_matrix(control_unit, power_supply=None, locale=None):
 
     ps_id = power_supply.id if power_supply is not None else None
     rules_by_slot = _unit_rules(control_unit)
+    conditions_by_option = _conditional_rows(control_unit)
     slots_payload = []
     for slot in slots:
         rule = rules_by_slot.get(slot.id)
@@ -185,6 +210,18 @@ def build_unit_matrix(control_unit, power_supply=None, locale=None):
                 'row_id': None if inherited else (effective.id if effective else None),
                 'inherited': inherited,
                 'has_voltage_diff': has_voltage_diff,
+                'conditions': [
+                    {
+                        'id': r.id,
+                        'when_slot': r.when_slot_id,
+                        'when_slot_code': r.when_slot.code,
+                        'when_operator': r.when_operator,
+                        'when_options': [o.id for o in r.when_options.all()],
+                        'availability': r.availability,
+                        'priority': r.priority,
+                    }
+                    for r in conditions_by_option.get(option.id, [])
+                ],
             })
         slots_payload.append({
             'id': slot.id,
@@ -413,6 +450,115 @@ def apply_unit_rule_changes(control_unit, rule_changes):
             old.is_active = True
             old.save(update_fields=['action', 'action_value', 'is_active'])
         saved += 1
+    return saved
+
+
+def apply_option_conditions(control_unit, condition_changes):
+    """Перезаписать условные строки матрицы (when_*) для опций-целей БУ.
+
+    ``condition_changes`` — список ``{option_id, conditions: [...]}``; правила
+    опции заменяются целиком (отсутствующие удаляются). Каждое условие:
+    ``{id, when_slot, when_operator, when_options: [ids], availability,
+    priority}``; ``id`` привязывает к существующей строке, без ``id`` —
+    создаётся новая.
+
+    Условие: ``when_slot`` (не subtype и не слот самой опции), ``when_operator``
+    (in/not_in/is_set), ``when_options`` (опции when_slot; для is_set — пусто),
+    ``availability`` (std/opt/na), ``priority`` (больше — сильнее).
+    """
+    option_ids = {c.get('option_id') for c in condition_changes}
+    options = {o.id: o for o in CuSlotOption.objects.filter(id__in=option_ids)}
+    when_slot_ids = {item.get('when_slot')
+                     for c in condition_changes
+                     for item in (c.get('conditions') or [])
+                     if isinstance(item, dict) and item.get('when_slot')}
+    when_slots = {s.id: s for s in CuSlot.objects.filter(id__in=when_slot_ids)}
+    subtype_id = (CuSlot.objects
+                  .filter(slot_kind=ConfigSlotKind.SUBTYPE)
+                  .values_list('id', flat=True).first())
+
+    saved = 0
+    for change in condition_changes:
+        option = options.get(change.get('option_id'))
+        if option is None:
+            continue
+
+        desired = []
+        keep_ids = set()
+        for item in (change.get('conditions') or []):
+            if not isinstance(item, dict):
+                continue
+            when_slot = when_slots.get(item.get('when_slot'))
+            if when_slot is None or when_slot.id == subtype_id:
+                continue
+            if when_slot.id == option.slot_id:
+                continue
+            operator = item.get('when_operator')
+            if operator not in ('in', 'not_in', 'is_set'):
+                continue
+            raw_options = item.get('when_options') or []
+            if not isinstance(raw_options, list):
+                raw_options = [raw_options]
+            if operator in ('in', 'not_in'):
+                opt_ids = {o.id for o in CuSlotOption.objects.filter(
+                    id__in=[x for x in raw_options if isinstance(x, int)])}
+                if not opt_ids:
+                    continue
+                if CuSlotOption.objects.filter(
+                        id__in=opt_ids).exclude(slot_id=when_slot.id).exists():
+                    continue
+                when_options = sorted(opt_ids)
+            else:
+                when_options = []
+            availability = item.get('availability')
+            if availability not in ('std', 'opt', 'na'):
+                continue
+            priority = item.get('priority')
+            priority = priority if isinstance(priority, int) else 0
+
+            d = {
+                'id': item.get('id'),
+                'when_slot': when_slot,
+                'when_operator': operator,
+                'when_options': when_options,
+                'availability': availability,
+                'priority': priority,
+            }
+            desired.append(d)
+            if d['id'] is not None:
+                keep_ids.add(d['id'])
+
+        existing = list(CuMatrixEntry.objects.filter(
+            control_unit=control_unit, option=option, when_slot__isnull=False,
+            brand__isnull=True, model_line__isnull=True,
+            body__isnull=True, model_line_item__isnull=True, is_active=True))
+        existing_by_id = {r.id: r for r in existing}
+        for r in existing:
+            if r.id not in keep_ids:
+                r.delete()
+                saved += 1
+
+        for d in desired:
+            rid = d['id']
+            if rid in existing_by_id:
+                r = existing_by_id[rid]
+                r.when_slot = d['when_slot']
+                r.when_operator = d['when_operator']
+                r.availability = d['availability']
+                r.priority = d['priority']
+                r.is_default = (d['availability'] == 'std')
+                r.is_active = True
+                r.save()
+                r.when_options.set(d['when_options'])
+            else:
+                r = CuMatrixEntry.objects.create(
+                    slot=option.slot, option=option, control_unit=control_unit,
+                    availability=d['availability'], mode=CuMatrixMode.BOTH,
+                    when_slot=d['when_slot'],
+                    when_operator=d['when_operator'],
+                    priority=d['priority'], is_active=True)
+                r.when_options.set(d['when_options'])
+            saved += 1
     return saved
 
 

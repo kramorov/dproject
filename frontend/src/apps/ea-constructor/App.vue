@@ -106,7 +106,9 @@
         <!-- Слоты выбранного БУ -->
         <div v-if="controlUnitPackage" class="cu-package">
           <h3>{{ t('eaCtor.controlUnitOptions') }}</h3>
-          <CuSlotConfigurator :key="form.selected_control_unit" :pkg="controlUnitPackage" v-model="form.control_unit_snapshot" />
+          <CuSlotConfigurator :key="form.selected_control_unit" :pkg="controlUnitPackage"
+                              :model-value="form.control_unit_snapshot"
+                              @update:modelValue="onSnapshotChange" />
         </div>
       </template>
 
@@ -385,7 +387,9 @@ async function onPowerSupplyChange() {
 async function loadOptions() {
   const mliId = form.selected_model_line_item
   const psId = form.selected_power_supply
-  return api.getOptions(mliId, psId, form.selected_control_unit)
+  const snap = form.control_unit_snapshot || {}
+  lastFetchedSnapshot = JSON.stringify(snap)
+  return api.getOptions(mliId, psId, form.selected_control_unit, snap)
 }
 
 function autoFillStandardDefaults() {
@@ -447,6 +451,9 @@ function resetForm() {
 
 // --- live preview ---
 let previewTimer = null
+// --- перерезолв пакета БУ при изменении снимка (условные строки §6) ---
+let lastFetchedSnapshot = null
+let cuRefreshTimer = null
 watch(() => ({ ...form }), () => {
   if (!form.selected_model_line_item) return
   clearTimeout(previewTimer)
@@ -459,6 +466,29 @@ watch(() => ({ ...form }), () => {
     } catch (e) { /* */ }
   }, 300)
 }, { deep: true })
+
+function onSnapshotChange(snap) {
+  form.control_unit_snapshot = snap || {}
+  scheduleCuRefresh()
+}
+
+function scheduleCuRefresh() {
+  const key = JSON.stringify(form.control_unit_snapshot || {})
+  if (key === lastFetchedSnapshot) return
+  clearTimeout(cuRefreshTimer)
+  cuRefreshTimer = setTimeout(refreshCuPackage, 150)
+}
+
+async function refreshCuPackage() {
+  if (!form.selected_model_line_item || !form.selected_control_unit) return
+  const key = JSON.stringify(form.control_unit_snapshot || {})
+  if (key === lastFetchedSnapshot) return
+  try {
+    options.value = (await loadOptions()).data
+  } catch (e) {
+    showMessage(t('eaCtor.errLoadOptions'), 'error')
+  }
+}
 
 function showMessage(text, type = 'info') {
   message.value = { text, type }

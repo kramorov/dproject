@@ -202,6 +202,9 @@
                               :title="o.inherited ? 'наследуется от «любое напряжение»' : 'наследовать от «любое напряжение»'"
                               @click="setInherit(o)">насл.</button>
                     </div>
+                    <button class="cond-btn" :class="{ has: (o.conditions || []).length }"
+                            title="Условия доступности опции"
+                            @click="openCondition(o)">⛭<span v-if="(o.conditions || []).length" class="cond-count">{{ (o.conditions || []).length }}</span></button>
                   </div>
                   <div class="mrule">
                     <span>Правило</span>
@@ -296,6 +299,50 @@
         </div>
       </div>
     </div>
+
+    <!-- Редактор условий доступности опции -->
+    <div v-if="conditionTarget" class="modal-backdrop" @click.self="closeCondition">
+      <div class="modal cond-modal">
+        <h3>Условия: {{ conditionTarget.name }} <i class="code">{{ conditionTarget.code }}</i></h3>
+        <p class="hint">Когда слот-источник принимает значение → опция получает std/opt/na. Сохраняется кнопкой «Сохранить».</p>
+        <div class="cond-list">
+          <div v-for="(c, ci) in (conditionTarget.conditions || [])" :key="ci" class="cond-row">
+            <span class="cond-no">{{ ci + 1 }}</span>
+            <select v-model="c.when_slot" @change="onCondSlotChange(c)">
+              <option :value="null">— слот —</option>
+              <option v-for="s in (matrix?.slots || [])" :key="s.id" :value="s.id">{{ s.code }}</option>
+            </select>
+            <select v-model="c.when_operator" @change="matrixDirty = true">
+              <option value="in">∈</option>
+              <option value="not_in">∉</option>
+              <option value="is_set">задано</option>
+            </select>
+            <span>→</span>
+            <select v-model="c.availability" @change="matrixDirty = true">
+              <option value="std">std</option>
+              <option value="opt">opt</option>
+              <option value="na">na</option>
+            </select>
+            <label class="rprio">приоритет
+              <input type="number" v-model.number="c.priority" @change="matrixDirty = true" />
+            </label>
+            <button class="btn-ghost btn-remove" @click="removeCondition(ci)">✕</button>
+            <div v-if="c.when_slot && c.when_operator !== 'is_set'" class="cond-opts">
+              <label v-for="o in slotOptions(c.when_slot)" :key="o.id" class="cond-chk">
+                <input type="checkbox" :checked="(c.when_options || []).includes(o.id)"
+                       @change="toggleCondOption(c, o.id)" />
+                {{ o.name }}
+              </label>
+            </div>
+          </div>
+          <p v-if="!(conditionTarget.conditions || []).length" class="hint">Условий нет — доступность задаётся профилем (std/opt/na).</p>
+        </div>
+        <button class="btn-ghost" @click="addCondition">+ условие</button>
+        <div class="modal-actions">
+          <button class="btn-ghost" @click="closeCondition">Закрыть</button>
+        </div>
+      </div>
+    </div>
   </div>
 </template>
 
@@ -331,7 +378,9 @@ const lastVoltage = ref(null)
 const matrixOriginals = new Map() // option id -> availability
 const matrixInheritedOriginals = new Map() // option id -> inherited(bool)
 const ruleOriginals = new Map() // slot id -> {action, action_value}
+const conditionOriginals = new Map() // option id -> conditionsKey(...)
 const matrixDirty = ref(false)
+const conditionTarget = ref(null)
 
 const filters = reactive({ brand: null, kind: null })
 const form = ref(null)
@@ -632,10 +681,12 @@ async function loadMatrix() {
     matrixOriginals.clear()
     matrixInheritedOriginals.clear()
     ruleOriginals.clear()
+    conditionOriginals.clear()
     for (const s of data.slots || []) {
       for (const o of s.options || []) {
         matrixOriginals.set(o.id, o.availability)
         matrixInheritedOriginals.set(o.id, !!o.inherited)
+        conditionOriginals.set(o.id, conditionsKey(o.conditions))
       }
       ruleOriginals.set(s.id, {
         action: s.rule?.action || null,
@@ -663,10 +714,76 @@ function setInherit(o) {
   matrixDirty.value = true
 }
 
+// ── Условия доступности опции (slots.md §6) ─────────────────────────────
+function openCondition(o) {
+  conditionTarget.value = o
+}
+
+function closeCondition() {
+  conditionTarget.value = null
+}
+
+function addCondition() {
+  const t = conditionTarget.value
+  if (!t) return
+  if (!Array.isArray(t.conditions)) t.conditions = []
+  t.conditions.push({ id: null, when_slot: null, when_operator: 'in',
+                      when_options: [], availability: 'std', priority: 0 })
+  matrixDirty.value = true
+}
+
+function removeCondition(ci) {
+  const t = conditionTarget.value
+  if (!t || !Array.isArray(t.conditions)) return
+  t.conditions.splice(ci, 1)
+  matrixDirty.value = true
+}
+
+function onCondSlotChange(c) {
+  c.when_options = []
+  matrixDirty.value = true
+}
+
+function toggleCondOption(c, id) {
+  const list = Array.isArray(c.when_options) ? c.when_options.slice() : []
+  const i = list.indexOf(id)
+  if (i >= 0) list.splice(i, 1)
+  else list.push(id)
+  c.when_options = list
+  matrixDirty.value = true
+}
+
+function slotOptions(slotId) {
+  const s = (matrix.value?.slots || []).find(x => x.id === slotId)
+  return s ? (s.options || []) : []
+}
+
+function conditionPayload(c) {
+  return {
+    id: c.id ?? null,
+    when_slot: c.when_slot,
+    when_operator: c.when_operator ?? 'in',
+    when_options: (c.when_options || []).slice(),
+    availability: c.availability,
+    priority: Number(c.priority) || 0,
+  }
+}
+
+function conditionsKey(conds) {
+  return JSON.stringify((conds || [])
+    .filter(c => c.when_slot && c.availability)
+    .map(c => {
+      const p = conditionPayload(c)
+      p.when_options = p.when_options.slice().sort()
+      return p
+    }))
+}
+
 async function saveMatrix() {
   if (!form.value || !form.value.id) return
   const changes = []
   const ruleChanges = []
+  const conditionChanges = []
   for (const s of (matrix.value?.slots || [])) {
     for (const o of s.options || []) {
       const orig = matrixOriginals.get(o.id)
@@ -677,6 +794,14 @@ async function saveMatrix() {
         }
       } else if (origInh || orig !== o.availability) {
         changes.push({ slot_id: s.id, option_id: o.id, availability: o.availability })
+      }
+      if (conditionsKey(o.conditions) !== conditionOriginals.get(o.id)) {
+        conditionChanges.push({
+          option_id: o.id,
+          conditions: (o.conditions || [])
+            .filter(c => c.when_slot && c.availability)
+            .map(conditionPayload),
+        })
       }
     }
     const rOrig = ruleOriginals.get(s.id)
@@ -691,12 +816,13 @@ async function saveMatrix() {
                          operator: curOp, when_value: curWv })
     }
   }
-  if (!changes.length && !ruleChanges.length) return
+  if (!changes.length && !ruleChanges.length && !conditionChanges.length) return
   await api.put('/ea-control/unit-matrix/save/', {
     unit: form.value.id,
     power_supply: matrixPowerSupply.value || null,
     changes,
     rule_changes: ruleChanges,
+    condition_changes: conditionChanges,
   })
 }
 
@@ -1098,6 +1224,25 @@ onMounted(async () => {
 .btn-ghost { padding: 5px 12px; border: 1px solid #ccc; background: #fff; border-radius: 4px; cursor: pointer; font-size: 13px; }
 .btn-ghost:disabled { opacity: .45; cursor: not-allowed; }
 .btn-ghost:hover:not(:disabled) { background: #eef4fb; border-color: #2c6fb0; }
+.cond-btn { border: 1px solid #ccc; background: #fff; border-radius: 4px; padding: 2px 8px; cursor: pointer; font-size: 12px; color: #666; flex: 0 0 auto; }
+.cond-btn.has { background: #e8f0fa; border-color: #2c6fb0; color: #2c6fb0; font-weight: 600; }
+.cond-count { margin-left: 2px; }
+.modal-backdrop { position: fixed; inset: 0; background: rgba(0,0,0,.4); display: flex; align-items: flex-start; justify-content: center; padding-top: 40px; z-index: 100; }
+.modal { background: #fff; padding: 16px; width: 760px; max-height: 85vh; overflow: auto; border-radius: 6px; }
+.cond-modal { width: 860px; }
+.modal h3 { margin: 0 0 8px; }
+.modal .hint { color: #666; font-size: 12px; margin: 4px 0 10px; }
+.modal-actions { margin-top: 12px; display: flex; gap: 8px; justify-content: flex-end; }
+.cond-list { display: flex; flex-direction: column; gap: 6px; margin: 8px 0; max-height: 50vh; overflow: auto; }
+.cond-row { border: 1px solid #e0e0e0; border-radius: 4px; padding: 6px; }
+.cond-row select { padding: 3px 6px; border: 1px solid #ccc; border-radius: 3px; }
+.cond-no { color: #999; font-size: 12px; margin-right: 4px; }
+.rprio { display: inline-flex; align-items: center; gap: 4px; color: #666; font-size: 12px; }
+.rprio input { width: 56px; padding: 2px 4px; border: 1px solid #ccc; border-radius: 3px; }
+.btn-remove { color: #b44; padding: 3px 8px; }
+.cond-opts { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; max-height: 120px; overflow: auto; border-top: 1px dashed #eee; padding-top: 6px; }
+.cond-chk { display: flex; align-items: center; gap: 4px; font-size: 12px; color: #444; }
+.cond-chk input { margin: 0; }
 .bind-models { border: 1px solid #e0e0e0; border-radius: 4px; padding: 8px; margin-bottom: 12px; }
 .bind-models-head { display: flex; gap: 10px; align-items: center; margin-bottom: 6px; flex-wrap: wrap; }
 .bind-model-list { display: flex; flex-direction: column; gap: 2px; max-height: 200px; overflow-y: auto; }

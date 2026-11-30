@@ -671,6 +671,7 @@ class ElectricActuatorConstructor(TemplateMixin, models.Model):
                 model_line_item=self.selected_model_line_item,
                 power_supply=ps,
                 mode='both',
+                snapshot=self.control_unit_snapshot or None,
                 locale=locale)
         except Exception:  # noqa: BLE001
             return None

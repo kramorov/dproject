@@ -144,7 +144,12 @@ class ConstructorViewSet(viewsets.ModelViewSet):
     @action(detail=False, methods=['get'], url_path='options')
     def options(self, request):
         """Доступные опции для модели.
-        ?model_line_item_id=X&power_supply_id=Y&control_unit_id=Z"""
+
+        ?model_line_item_id=X&power_supply_id=Y&control_unit_id=Z
+        &control_unit_snapshot={"PROTOCOL":"MB_RTU"} — снимок БУ для
+        перерезолва условных строк матрицы (slots.md §6).
+        """
+        import json
         from core.utils.localization import locale_from_accept_language
         locale = locale_from_accept_language(
             request.headers.get('Accept-Language'))
@@ -159,6 +164,15 @@ class ConstructorViewSet(viewsets.ModelViewSet):
         cu_id = request.query_params.get('control_unit_id')
         if cu_id:
             kwargs['selected_control_unit_id'] = cu_id
+        cu_snapshot = request.query_params.get('control_unit_snapshot')
+        if cu_snapshot:
+            try:
+                cu_snapshot = json.loads(cu_snapshot)
+            except (TypeError, ValueError):
+                cu_snapshot = {}
+        else:
+            cu_snapshot = {}
+        kwargs['control_unit_snapshot'] = cu_snapshot
         obj = ElectricActuatorConstructor(**kwargs)
         return Response(obj.get_available_options(locale=locale))
 

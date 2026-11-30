@@ -201,7 +201,7 @@ class BaseBodyCoatingThroughOption(BaseThroughOption) :
             return cls.objects.create(
                 **{parent_field : parent_obj} ,
                 body_coating_option=std_coating ,
-                encoding=std_coating.code ,
+                encoding=std_coating.code or '' ,
                 description='Стандартное покрытие корпуса' ,
                 is_default=True ,
                 sorting_order=0 ,

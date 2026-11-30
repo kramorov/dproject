@@ -48,6 +48,7 @@ from ea_control.services.cu_report import build_description
 from ea_control.services.cu_unit_matrix import (MatrixValidationError,
                                                  apply_unit_matrix_changes,
                                                  apply_unit_rule_changes,
+                                                 apply_option_conditions,
                                                  apply_unit_code_changes,
                                                  build_unit_matrix,
                                                  build_unit_codes)
@@ -891,13 +892,16 @@ def unit_matrix_save_view(request):
             return Response({'error': 'power_supply не найден'}, status=400)
     changes = data.get('changes') or []
     rule_changes = data.get('rule_changes') or []
+    condition_changes = data.get('condition_changes') or []
     try:
         saved = apply_unit_matrix_changes(unit, power_supply=power_supply,
                                           changes=changes)
         saved_rules = apply_unit_rule_changes(unit, rule_changes)
+        saved_conditions = apply_option_conditions(unit, condition_changes)
     except MatrixValidationError as exc:
         return Response({'error': str(exc)}, status=400)
-    return Response({'ok': True, 'saved': saved, 'saved_rules': saved_rules})
+    return Response({'ok': True, 'saved': saved, 'saved_rules': saved_rules,
+                     'saved_conditions': saved_conditions})
 
 
 @api_view(['GET'])

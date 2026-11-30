@@ -200,6 +200,7 @@ function normalizePayload() {
     if (v === null) {
       if (field.type === 'text' || field.type === 'textarea') v = ''
       else if (field.type === 'number' && !field.nullable) v = 0
+      else if (field.type === 'select' && field.blank) v = ''
     }
     payload[field.name] = v
   }

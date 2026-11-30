@@ -113,7 +113,8 @@ const F = (name, label, type = 'text', extra = {}) => ({ name, label, type, ...e
 const MODEL_CONFIGS = [
   {
     endpoint: 'matrix-entries', label: 'Матрица', section: 'bu',
-    columns: ['slot', 'option', 'control_unit', 'power_supply', 'availability',
+    columns: ['slot', 'option', 'control_unit', 'power_supply', 'when_slot',
+              'when_operator', 'availability',
               'is_default', 'bundle', 'mode', 'encoding', 'ext_encoding'],
     fields: [
       F('slot', 'Слот', 'select', { source: 'slots' }),
@@ -126,6 +127,11 @@ const MODEL_CONFIGS = [
       F('power_supply', 'Напряжение', 'select', { source: 'power_supplies' }),
       F('mode', 'Режим', 'select', { choices: [
         ['on_off', 'on-off'], ['modulating', 'Модулирующий'], ['both', 'Оба']] }),
+      F('when_slot', 'Слот-условие', 'select', { source: 'slots' }),
+      F('when_operator', 'Оператор условия', 'select', { choices: [
+        ['in', 'В наборе'], ['not_in', 'Не в наборе'], ['is_set', 'Значение задано']],
+        blank: true }),
+      F('when_options', 'Опции условия', 'multiselect', { source: 'slot-options' }),
       F('availability', 'Доступность', 'select', { choices: [
         ['std', 'Стандарт'], ['opt', 'Опция'], ['na', 'Недоступно']] }),
       F('is_default', 'По умолчанию', 'bool'),

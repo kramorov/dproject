@@ -13,10 +13,13 @@ export default {
   delete(id)             { return api.delete(E.detail(id)) },
 
   // Options & preview
-  getOptions(mliId, psId, cuId) {
+  getOptions(mliId, psId, cuId, snapshot) {
     const params = { model_line_item_id: mliId }
     if (psId) params.power_supply_id = psId
     if (cuId) params.control_unit_id = cuId
+    if (snapshot && Object.keys(snapshot).length) {
+      params.control_unit_snapshot = JSON.stringify(snapshot)
+    }
     return api.get(E.options, { params })
   },
   preview(data)          { return api.post(E.preview, data) },
