@@ -27,7 +27,7 @@ from django.db.models import Q
 
 from ea_control.models import (CU_SLOT_OPTION_PAYLOAD_FKS, CuMatrixEntry,
                                CuMatrixMode, CuSlot, CuSlotOption)
-from core.models import ConfigSlotKind, ConfigWhenOperator
+from core.models import ConfigSelectionMode, ConfigSlotKind, ConfigWhenOperator
 
 
 def get_product_type_slot():
@@ -236,31 +236,61 @@ def _resolve_effective(rows, context, power_supply, mode, snapshot_opt):
         return (_scope_matches(row, *context)
                 and _context_matches(row, power_supply, mode))
 
-    def slot_std(slot_code):
-        cands = [r for r in by_slot.get(slot_code, [])
-                 if static_ok(r) and _when_satisfied(r, effective)
-                 and r.is_default]
+    def slot_std_rows(slot_code):
+        """Эффективные std-строки слота (наивысший приоритет по опции).
+
+        Учитывает na-переопределения: если условная na-строка перекрывает
+        безусловный std, опция в дефолты не попадает.
+        """
+        by_opt = defaultdict(list)
+        for r in by_slot.get(slot_code, []):
+            if static_ok(r) and _when_satisfied(r, effective):
+                by_opt[r.option.code].append(r)
+        std_rows = []
+        for opt_rows in by_opt.values():
+            opt_rows.sort(key=_row_precedence)
+            row = opt_rows[-1]
+            if row.availability == 'std':
+                std_rows.append(row)
+        std_rows.sort(key=_row_precedence)
+        return std_rows
+
+    def slot_default(slot_code):
+        """Дефолт слота: single/xor — одна опция, multi — список опций."""
+        cands = slot_std_rows(slot_code)
         if not cands:
             return None
-        cands.sort(key=_row_precedence)
+        if cands[0].option.slot.selection_mode == ConfigSelectionMode.MULTI:
+            return [r.option for r in cands]
         return cands[-1].option
 
+    def slot_effective(slot_code):
+        """Эффективное значение для when-условий (всегда одна опция)."""
+        cands = slot_std_rows(slot_code)
+        return cands[-1].option if cands else None
+
     for sc in order:
-        defaults[sc] = slot_std(sc)
-        effective[sc] = snapshot_opt.get(sc) or defaults[sc]
+        defaults[sc] = slot_default(sc)
+        effective[sc] = snapshot_opt.get(sc) or slot_effective(sc)
     rest = sorted(set(by_slot.keys()) - set(order))
     for sc in rest:
-        defaults[sc] = slot_std(sc)
-        effective[sc] = snapshot_opt.get(sc) or defaults[sc]
+        defaults[sc] = slot_default(sc)
+        effective[sc] = snapshot_opt.get(sc) or slot_effective(sc)
     # when_slot без строк в by_slot (нет опций для этого БУ) — только снимок
     for sc in set(order) - set(by_slot.keys()):
         effective[sc] = snapshot_opt.get(sc)
     return defaults, effective
 
 
-def _enforce_single_std(out):
-    """Инвариант «не более одного std на слот» (slots.md §6.3)."""
-    for payloads in out.values():
+def _enforce_single_std(out, selection_modes):
+    """Инвариант «не более одного std на слот» (slots.md §6.3).
+
+    Применим только к single/xor: у multi несколько std допустимы
+    (несколько предвыборов).
+    """
+    for slot_code, payloads in out.items():
+        if selection_modes.get(slot_code) == ConfigSelectionMode.MULTI:
+            continue
         stds = [p for p in payloads if p.get('availability') == 'std']
         if len(stds) > 1:
             stds.sort(key=lambda p: p.get('_prec', (0, 0, 0, 0, 0)))
@@ -308,6 +338,8 @@ def resolve_slots(control_unit, *, model_line=None, body=None,
     for row in rows:
         if row.option_id:
             by_slot[row.option.slot.code].append(row)
+    selection_modes = {sc: rows_[0].option.slot.selection_mode
+                       for sc, rows_ in by_slot.items()}
 
     out = defaultdict(list)
     for slot_code, slot_rows in by_slot.items():
@@ -329,7 +361,7 @@ def resolve_slots(control_unit, *, model_line=None, body=None,
             payload['_prec'] = _row_precedence(row)
             out[slot_code].append(payload)
 
-    _enforce_single_std(out)
+    _enforce_single_std(out, selection_modes)
     for payloads in out.values():
         for p in payloads:
             p.pop('_prec', None)
@@ -430,7 +462,15 @@ def get_profile_defaults(control_unit, *, power_supply=None, mode='both',
     snapshot_opt = _snapshot_options(snapshot)
     defaults, _effective = _resolve_effective(
         rows, context, power_supply, mode, snapshot_opt)
-    return {sc: opt.code for sc, opt in defaults.items() if opt is not None}
+    out = {}
+    for sc, opt in defaults.items():
+        if opt is None:
+            continue
+        if isinstance(opt, (list, tuple)):
+            out[sc] = [o.code for o in opt]
+        else:
+            out[sc] = opt.code
+    return out
 
 
 def validate_selection(selected_payloads, available_payloads=None):

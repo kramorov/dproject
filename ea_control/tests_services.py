@@ -138,6 +138,21 @@ class CuMatrixServiceTests(TestCase):
         errors = validate_selection([mwg, torque], available)
         self.assertTrue(any('Конфликт' in e for e in errors))
 
+    def test_multi_slot_multiple_std_and_list_defaults(self):
+        # multi-слот: несколько std допустимы (slots.md §6.3), дефолт — список.
+        snap = {'PROTOCOL': 'MB_RTU'}
+        resolved = resolve_slots(self.int_unit, snapshot=snap)
+        opts = {p['option_code']: p['availability']
+                for p in resolved.get('BUS_CONTROLS_OPTIONS', [])}
+        self.assertEqual(opts['BUS_CONTROLS_OPTIONS_CHANNEL_01'], 'std')
+        self.assertEqual(opts['BUS_CONTROLS_OPTIONS_CHANNEL_02'], 'std')
+
+        defaults = get_profile_defaults(self.int_unit, snapshot=snap)
+        d = defaults.get('BUS_CONTROLS_OPTIONS')
+        self.assertIsInstance(d, list)
+        self.assertIn('BUS_CONTROLS_OPTIONS_CHANNEL_01', d)
+        self.assertIn('BUS_CONTROLS_OPTIONS_CHANNEL_02', d)
+
 
 class CuProductTypeResolutionTests(TestCase):
     """Резолвер типов изделия (subtype-матрица) на локальных фикстурах.
@@ -211,8 +226,10 @@ class CuRulesServiceTests(TestCase):
             when_operator='exact', when_value='SETPOINT_4_20',
             action_value='FB_POS_4_20MA_PASSIVE', description='test')
         try:
+            # set_default — действие формы (ось configurator), в spec не применяется
             state = apply_rules(CuSlotRule.objects.all(),
-                                {'SETPOINT': 'SETPOINT_4_20'})
+                                {'SETPOINT': 'SETPOINT_4_20'},
+                                scope='configurator')
             self.assertEqual(state['FB_POSITION']['default'],
                              'FB_POS_4_20MA_PASSIVE')
         finally:
@@ -234,6 +251,59 @@ class CuRulesServiceTests(TestCase):
                                          'CU_POWER_SUPPLY': 'PU_SHARED'})
         self.assertTrue(state.get('CU_CABLE_GLANDS', {})
                         .get('visible', True))
+
+    def test_show_hide_scope(self):
+        """show/hide применяются только к своей оси видимости."""
+        target = CuSlot.objects.get(code='CMD_OPEN')
+        when = CuSlot.objects.get(code='SETPOINT')
+        sel = {'SETPOINT': 'SETPOINT_4_20'}
+
+        rule = CuSlotRule.objects.create(
+            when_slot=when, target_slot=target, action='hide',
+            when_operator='exact', when_value='SETPOINT_4_20',
+            scope='spec', description='test-scope-spec')
+        try:
+            spec_state = apply_rules([rule], sel, scope='spec')
+            form_state = apply_rules([rule], sel, scope='configurator')
+            self.assertFalse(spec_state.get('CMD_OPEN', {})
+                             .get('visible', True))
+            self.assertTrue(form_state.get('CMD_OPEN', {})
+                            .get('visible', True))
+        finally:
+            rule.delete()
+
+        rule = CuSlotRule.objects.create(
+            when_slot=when, target_slot=target, action='hide',
+            when_operator='exact', when_value='SETPOINT_4_20',
+            scope='configurator', description='test-scope-form')
+        try:
+            spec_state = apply_rules([rule], sel, scope='spec')
+            form_state = apply_rules([rule], sel, scope='configurator')
+            self.assertTrue(spec_state.get('CMD_OPEN', {})
+                            .get('visible', True))
+            self.assertFalse(form_state.get('CMD_OPEN', {})
+                             .get('visible', True))
+        finally:
+            rule.delete()
+
+    def test_block_is_form_only(self):
+        """block/require/set_default не влияют на spec-резолв."""
+        target = CuSlot.objects.get(code='CMD_OPEN')
+        when = CuSlot.objects.get(code='SETPOINT')
+        rule = CuSlotRule.objects.create(
+            when_slot=when, target_slot=target, action='block',
+            when_operator='exact', when_value='SETPOINT_4_20',
+            description='test-block-form-only')
+        try:
+            sel = {'SETPOINT': 'SETPOINT_4_20'}
+            spec_state = apply_rules([rule], sel, scope='spec')
+            form_state = apply_rules([rule], sel, scope='configurator')
+            self.assertFalse(spec_state.get('CMD_OPEN', {})
+                             .get('blocked', False))
+            self.assertTrue(form_state.get('CMD_OPEN', {})
+                            .get('blocked', False))
+        finally:
+            rule.delete()
 
 
 class CuUnitCopyDeleteTests(TestCase):
@@ -824,7 +894,9 @@ class CuQueryCountTests(TestCase):
         cls.ps380 = PowerSupplies.objects.get(code='380-AC')
 
     def test_package_query_count(self):
-        with self.assertNumQueries(36):
+        # мемоизация статической структуры в build_package (slots.md §6.6 п.5)
+        # снизила число запросов: 36 → 17.
+        with self.assertNumQueries(17):
             build_package(self.int_unit, model_line=self.ar01e,
                           power_supply=self.ps380, locale='ru')
 

@@ -411,10 +411,16 @@ class ElectricActuatorConstructor(TemplateMixin, models.Model):
         for section in spec.get('sections', []):
             fields = {}
             for s in section.get('slots', []):
-                value = s.get('value')
+                value = s.get('value_name')
+                if value is None:
+                    value = s.get('value')
                 if isinstance(value, list):
-                    value = ', '.join(str(v) for v in value if v)
-                if value in (None, ''):
+                    # multi: список выбранных опций — фронт рендерит построчно,
+                    # docx схлопывает через '; '.
+                    value = [v for v in value if v not in (None, '')]
+                    if not value:
+                        continue
+                elif value in (None, ''):
                     continue
                 fields[s.get('name') or s.get('code')] = value
             if not fields:
@@ -440,6 +446,11 @@ class ElectricActuatorConstructor(TemplateMixin, models.Model):
                 continue
             group_fields = {}
             for label, key in fields.items():
+                if key == 'cu_block':
+                    # Полное текстовое описание БУ — только в общем описании
+                    # ЭП (плейсхолдер {cu_block}); в спецификацию идёт структура
+                    # слотов из _cu_spec_groups.
+                    continue
                 target = norm.get(key)
                 if not target:
                     continue

@@ -53,13 +53,8 @@ def _system_code_template():
     return CuCodeSettings.get().system_code_template
 
 
-def _all_nodes_tree():
-    """Все активные узлы в порядке дерева (depth-first).
-
-    Неактивные родители не теряют активных детей: обходим по всем узлам, но
-    в результат включаем только активные.
-    """
-    nodes = list(CuSectionNode.objects.all().order_by('sorting_order', 'code'))
+def _nodes_tree(nodes, active_only=True):
+    """Узлы в порядке дерева (depth-first) из уже загруженного списка."""
     by_parent = {}
     for n in nodes:
         by_parent.setdefault(n.parent_id or 0, []).append(n)
@@ -67,12 +62,22 @@ def _all_nodes_tree():
 
     def walk(parent_id):
         for n in by_parent.get(parent_id, []):
-            if n.is_active:
+            if not active_only or n.is_active:
                 ordered.append(n)
             walk(n.id)
 
     walk(0)
     return ordered
+
+
+def _all_nodes_tree():
+    """Все активные узлы в порядке дерева (depth-first).
+
+    Неактивные родители не теряют активных детей: обходим по всем узлам, но
+    в результат включаем только активные.
+    """
+    nodes = list(CuSectionNode.objects.all().order_by('sorting_order', 'code'))
+    return _nodes_tree(nodes, active_only=True)
 
 
 def _structural_slots(nodes):
@@ -93,10 +98,40 @@ def _structural_slots(nodes):
     return slots
 
 
+def _structural_structure(memo=None):
+    """Активные узлы/слоты для системного кода — с мемоизацией в ``memo``.
+
+    Когда ``memo`` уже несёт предвычисленные ``all_nodes``/``slots`` (из
+    ``build_package``), структура выводится из них без лишних запросов;
+    иначе — фолбэк на ``_all_nodes_tree``/``_structural_slots``.
+    """
+    m = memo or {}
+    if 'structural_nodes' in m:
+        return m['structural_nodes'], m['structural_slots']
+
+    all_nodes = m.get('all_nodes')
+    slots = m.get('slots')
+    if all_nodes is None or slots is None:
+        nodes = _all_nodes_tree()
+        out_slots = _structural_slots(nodes)
+    else:
+        nodes = _nodes_tree(all_nodes, active_only=True)
+        active_ids = {n.id for n in nodes}
+        out_slots = [s for s in slots if s.section_id in active_ids]
+        node_pos = {n.id: i for i, n in enumerate(nodes)}
+        out_slots.sort(key=lambda s: (
+            node_pos.get(s.section_id, len(nodes)),
+            s.sorting_order, s.code))
+
+    m['structural_nodes'] = nodes
+    m['structural_slots'] = out_slots
+    return nodes, out_slots
+
+
 def _resolved(control_unit, snapshot, power_supply=None, mode='both',
               model_line=None, body=None,
               model_line_item=None, structural=False,
-              resolved=None, defaults=None):
+              resolved=None, defaults=None, memo=None):
     """Узлы/слоты/выбранные опции + эффективные строки матрицы.
 
     ``structural=True`` — полная активная структура (без show/hide) для
@@ -104,14 +139,16 @@ def _resolved(control_unit, snapshot, power_supply=None, mode='both',
     ``resolved``/``defaults`` — предвычисленные resolve_slots/
     get_profile_defaults (slots.md §6.6 п.2).
     """
+    m = memo or {}
     if structural:
-        nodes = _all_nodes_tree()
-        slots = _structural_slots(nodes)
+        nodes, slots = _structural_structure(memo)
     else:
-        nodes, slots = visible_slots(control_unit, snapshot)
+        nodes, slots = visible_slots(control_unit, snapshot, memo=memo)
     merged, defaults = _effective_snapshot(
         control_unit, snapshot, power_supply=power_supply, mode=mode,
-        defaults=defaults)
+        defaults=defaults,
+        product_type_slot=(m['product_type_slot']
+                           if 'product_type_slot' in m else None))
     options_by_slot = {}
     for s in slots:
         options_by_slot[s.id] = sorted(
@@ -459,13 +496,14 @@ def build_ext_article_code(control_unit, snapshot=None, *, power_supply=None,
 
 def build_codes(control_unit, snapshot=None, *, power_supply=None, mode='both',
                 model_line=None, body=None,
-                model_line_item=None, resolved=None, defaults=None):
+                model_line_item=None, resolved=None, defaults=None, memo=None):
     """Все коды конфигурации за один вызов.
 
     Возвращает ``{system_code, article_code, ext_article_code}``. Системный
     код считается по полной структуре (без show/hide), артикульный — по
     видимым слотам. ``resolved``/``defaults`` — предвычисленные
     resolve_slots/get_profile_defaults для этой же точки (slots.md §6.6 п.2).
+    ``memo`` — предвычисленная статическая структура (см. cu_description).
     """
     if resolved is None:
         resolved = resolve_slots(
@@ -479,11 +517,11 @@ def build_codes(control_unit, snapshot=None, *, power_supply=None, mode='both',
     s_nodes, s_slots, s_chosen, _s_options, _ = _resolved(
         control_unit, snapshot, power_supply, mode,
         model_line, body, model_line_item, structural=True,
-        resolved=resolved, defaults=defaults)
+        resolved=resolved, defaults=defaults, memo=memo)
     v_nodes, v_slots, v_chosen, v_options, rows = _resolved(
         control_unit, snapshot, power_supply, mode,
         model_line, body, model_line_item,
-        resolved=resolved, defaults=defaults)
+        resolved=resolved, defaults=defaults, memo=memo)
 
     system_code = _system_code_string(control_unit, s_nodes, s_slots, s_chosen)
     article_code = _article_code_string(

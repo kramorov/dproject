@@ -148,8 +148,8 @@ const MODEL_CONFIGS = [
   },
   {
     endpoint: 'slot-rules', label: 'Правила', section: 'bu',
-    columns: ['when_slot', 'when_operator', 'when_value', 'action', 'target_slot',
-              'action_value', 'priority', 'is_active'],
+    columns: ['when_slot', 'when_operator', 'when_value', 'action', 'scope',
+              'target_slot', 'action_value', 'priority', 'is_active'],
     fields: [
       F('when_slot', 'Слот-условие', 'select', { source: 'slots' }),
       F('when_operator', 'Оператор', 'select', { choices: [
@@ -160,6 +160,9 @@ const MODEL_CONFIGS = [
       F('action', 'Действие', 'select', { choices: [
         ['show', 'Показать'], ['hide', 'Скрыть'], ['block', 'Заблокировать'],
         ['require', 'Обязать'], ['set_default', 'Дефолт']] }),
+      F('scope', 'Ось видимости', 'select', { choices: [
+        ['configurator', 'Форма'], ['spec', 'Спецификация'], ['both', 'Обе']],
+        blank: false }),
       F('target_slot', 'Слот-действие', 'select', { source: 'slots' }),
       F('action_value', 'Значение действия (JSON)', 'json'),
       F('priority', 'Приоритет', 'number'),

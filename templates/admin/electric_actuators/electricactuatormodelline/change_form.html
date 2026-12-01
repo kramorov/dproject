@@ -3,18 +3,5 @@
 
 {% block object-tools-items %}
     {{ block.super }}
-    {% if original.pk %}
-    <li>
-        <a class="historylink"
-           href="{% url 'admin:electricactuatormodelline_export_matrix' original.pk %}">
-            ⬇ {% trans "Экспорт матрицы сигналов (xlsx)" %}
-        </a>
-    </li>
-    {% endif %}
-    <li>
-        <a class="historylink"
-           href="{% url 'admin:electricactuatormodelline_import_matrix' %}">
-            ⬆ {% trans "Импорт матрицы сигналов (xlsx)" %}
-        </a>
-    </li>
 {% endblock %}
+

@@ -30,6 +30,7 @@ from .config_pattern import (
     ConfigAvailability,
     ConfigRuleAction,
     ConfigRuleOperator,
+    ConfigRuleScope,
     ConfigWhenOperator,
     AbstractConfigNode,
     AbstractConfigSlot,
@@ -67,7 +68,8 @@ __all__ = [
 
     # Паттерн «узлы/слоты/матрицы/правила» (slots.md §5.1)
     'ConfigSelectionMode', 'ConfigSlotKind', 'ConfigAvailability',
-    'ConfigRuleAction', 'ConfigRuleOperator', 'ConfigWhenOperator',
+    'ConfigRuleAction', 'ConfigRuleOperator', 'ConfigRuleScope',
+    'ConfigWhenOperator',
     'AbstractConfigNode', 'AbstractConfigSlot', 'AbstractSlotOption',
     'AbstractSlotMatrixEntry', 'AbstractSlotRule', 'AbstractConfigSnapshot',
     'StableKeyMixin',

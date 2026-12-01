@@ -249,7 +249,7 @@ class ElectricTemperatureOptionInline(admin.TabularInline) :
     model = ElectricTemperatureOption
     extra = 0
     ordering = ['sorting_order']
-    fields = ['encoding' , 'ext_encoding','work_temp_min' , 'work_temp_max' , 'is_default' , 'is_active' , 'sorting_order']
+    fields = ['code' , 'heater_supply' , 'encoding' , 'ext_encoding' , 'work_temp_min' , 'work_temp_max' , 'is_default' , 'is_active' , 'sorting_order']
     verbose_name = _("Температурная опция")
     verbose_name_plural = _("Температурные опции")
 

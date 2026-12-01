@@ -62,24 +62,40 @@ def _product_type_option(control_unit):
             .first())
 
 
-def hidden_slot_codes(control_unit, snapshot=None):
+def hidden_slot_codes(control_unit, snapshot=None, *, memo=None, scope='spec'):
     """Коды слотов, скрытых правилами для БУ (+ выбор из снимка).
 
     Профильные правила срабатывают всегда (``control_unit`` в селекции);
     универсальные — когда снимок содержит значение слота-условия.
+
+    ``scope`` — ось видимости ('configurator' | 'spec'): здесь по умолчанию
+    'spec' (спецификация/описание/отчёт/экспорт); форма конфигуратора
+    резолвится на фронте.
+
+    ``memo`` — словарь предвычисленной статической структуры (slots/all_nodes/
+    rules/unit_opt), чтобы не перечитывать её несколько раз внутри одного
+    ``build_package``; результат кешируется в ``memo['hidden']``.
     """
-    unit_opt = _product_type_option(control_unit)
+    m = memo or {}
+    cache_key = f'hidden:{scope}'
+    if cache_key in m:
+        return m[cache_key]
+    unit_opt = m['unit_opt'] if 'unit_opt' in m else _product_type_option(control_unit)
     if unit_opt is None:
-        return set()
+        m[cache_key] = set()
+        return m[cache_key]
     selection = {unit_opt.slot.code: unit_opt.code}
     selection.update(snapshot or {})
-    rules = (CuSlotRule.objects.filter(is_active=True)
-             .select_related('when_slot', 'target_slot'))
-    state = apply_rules(rules, selection)
-    return {code for code, st in state.items() if not st['visible']}
+    rules = m['rules'] if 'rules' in m else (
+        CuSlotRule.objects.filter(is_active=True)
+        .select_related('when_slot', 'target_slot'))
+    state = apply_rules(rules, selection, scope=scope)
+    hidden = {code for code, st in state.items() if not st['visible']}
+    m[cache_key] = hidden
+    return hidden
 
 
-def visible_slots(control_unit, snapshot=None):
+def visible_slots(control_unit, snapshot=None, *, memo=None, scope='spec'):
     """Активные видимые слоты БУ в порядке дерева: (nodes, slots).
 
     Узлы идут depth-first (родитель → дети по ``sorting_order``), как в
@@ -87,18 +103,32 @@ def visible_slots(control_unit, snapshot=None):
     В узлы попадают ВСЕ узлы видимых слотов, включая выключенные
     (``is_active=False``): выключенная секция не прячет слоты и не роняет
     артикул; флаг передаётся в спецификации.
+
+    ``scope`` — ось видимости (см. ``hidden_slot_codes``), по умолчанию 'spec'.
+
+    ``memo`` — см. ``hidden_slot_codes``; результат кешируется в
+    ``memo['visible']``/``memo['visible_nodes']``.
     """
-    hidden = hidden_slot_codes(control_unit, snapshot)
-    slots = list(CuSlot.objects.filter(is_active=True)
-                 .exclude(slot_kind=ConfigSlotKind.SUBTYPE)
-                 .select_related('section')
-                 .prefetch_related(_slot_options_prefetch())
-                 .order_by('sorting_order', 'code'))
+    m = memo or {}
+    vis_key = f'visible:{scope}'
+    nodes_key = f'visible_nodes:{scope}'
+    if vis_key in m:
+        return m[nodes_key], m[vis_key]
+    hidden = hidden_slot_codes(control_unit, snapshot, memo=m, scope=scope)
+    slots = m.get('slots')
+    if slots is None:
+        slots = list(CuSlot.objects.filter(is_active=True)
+                     .exclude(slot_kind=ConfigSlotKind.SUBTYPE)
+                     .select_related('section')
+                     .prefetch_related(_slot_options_prefetch())
+                     .order_by('sorting_order', 'code'))
     visible = [s for s in slots if s.code not in hidden]
     slot_node_ids = {s.section_id for s in visible}
 
-    all_nodes = list(CuSectionNode.objects.all()
-                     .order_by('sorting_order', 'code'))
+    all_nodes = m.get('all_nodes')
+    if all_nodes is None:
+        all_nodes = list(CuSectionNode.objects.all()
+                         .order_by('sorting_order', 'code'))
     by_parent = {}
     for n in all_nodes:
         by_parent.setdefault(n.parent_id or 0, []).append(n)
@@ -112,6 +142,8 @@ def visible_slots(control_unit, snapshot=None):
             walk(n.id)
 
     walk(0)
+    m[vis_key] = visible
+    m[nodes_key] = nodes
     return nodes, visible
 
 
@@ -160,16 +192,19 @@ def _option_description(option, locale=None):
 
 
 def _effective_snapshot(control_unit, snapshot, *, power_supply=None,
-                        mode='both', defaults=None):
+                        mode='both', defaults=None, product_type_slot=None):
     """(снимок+дефолты, дефолты): снимок перекрывает дефолты профиля.
 
     ``defaults`` — предвычисленные дефолты профиля (get_profile_defaults);
     если переданы, повторный резолв пропускается (slots.md §6.6 п.2).
+    ``product_type_slot`` — предвычисленный слот-селектор типа изделия
+    (мемоизация внутри build_package).
     """
     if defaults is None:
         defaults = get_profile_defaults(control_unit, power_supply=power_supply,
                                         mode=mode, snapshot=snapshot)
-    product_type_slot = get_product_type_slot()
+    if product_type_slot is None:
+        product_type_slot = get_product_type_slot()
     pt_code = product_type_slot.code if product_type_slot else None
     merged = dict(defaults)
     merged.update({k: v for k, v in (snapshot or {}).items()
@@ -216,9 +251,24 @@ def _slot_value_description(slot, options_by_slot, merged, defaults,
     return descs[0]
 
 
+def _slot_value_name(slot, options_by_slot, merged, defaults, locale=None):
+    """Короткое имя выбранной опции для спецификации (key-value).
+
+    Для multi — всегда список имён (даже один элемент), чтобы фронт и docx
+    рендерили выбор единообразно; для single/xor — строка.
+    """
+    chosen = _slot_chosen_options(slot, options_by_slot, merged, defaults)
+    if not chosen:
+        return None
+    names = [o.localized_name(locale) for o in chosen]
+    if slot.selection_mode == 'multi':
+        return names
+    return names[0]
+
+
 def build_specification(control_unit, *, snapshot=None, locale=None,
                         power_supply=None, mode='both', resolved=None,
-                        defaults=None):
+                        defaults=None, memo=None):
     """Спецификация модификации БУ: видимые узлы → слоты → значения.
 
     ``resolved``/``defaults`` — предвычисленные результаты resolve_slots/
@@ -231,14 +281,17 @@ def build_specification(control_unit, *, snapshot=None, locale=None,
     [{code, name, description, selection_mode, value, value_description,
     options: [{code, name, availability}]}]}]}.
     """
+    m = memo or {}
     merged, defaults = _effective_snapshot(
         control_unit, snapshot, power_supply=power_supply, mode=mode,
-        defaults=defaults)
+        defaults=defaults,
+        product_type_slot=(m['product_type_slot']
+                           if 'product_type_slot' in m else None))
     if resolved is None:
         resolved = resolve_slots(control_unit, power_supply=power_supply,
                                  mode=mode, snapshot=snapshot, locale=locale)
 
-    nodes, visible = visible_slots(control_unit, snapshot)
+    nodes, visible = visible_slots(control_unit, snapshot, memo=m)
     options_by_slot = {}
     for s in visible:
         options_by_slot[s.id] = sorted(
@@ -258,7 +311,7 @@ def build_specification(control_unit, *, snapshot=None, locale=None,
     # (пустые секции не выводим — как в текстовом описании и в cu_report).
     nodes = [n for n in nodes if slots_by_node.get(n.id)]
 
-    unit_opt = _product_type_option(control_unit)
+    unit_opt = m['unit_opt'] if 'unit_opt' in m else _product_type_option(control_unit)
     sections = []
     for node in nodes:
         slot_payloads = []
@@ -283,6 +336,8 @@ def build_specification(control_unit, *, snapshot=None, locale=None,
                 'value': _slot_value(s, options_by_slot, merged, defaults,
                                      locale),
                 'value_description': _slot_value_description(
+                    s, options_by_slot, merged, defaults, locale),
+                'value_name': _slot_value_name(
                     s, options_by_slot, merged, defaults, locale),
                 'options': options_payload,
             })
@@ -313,7 +368,7 @@ def build_specification(control_unit, *, snapshot=None, locale=None,
 
 def build_description(control_unit, *, snapshot=None, locale=None,
                       power_supply=None, mode='both', include_name=True,
-                      resolved=None, defaults=None):
+                      resolved=None, defaults=None, memo=None):
     """Текстовое описание модификации БУ (локализованное).
 
     Структура: имя БУ (если ``include_name``), затем строки
@@ -323,7 +378,7 @@ def build_description(control_unit, *, snapshot=None, locale=None,
     """
     spec = build_specification(control_unit, snapshot=snapshot, locale=locale,
                                power_supply=power_supply, mode=mode,
-                               resolved=resolved, defaults=defaults)
+                               resolved=resolved, defaults=defaults, memo=memo)
     lines = [spec['unit']['name']] if include_name else []
     for section in spec['sections']:
         parts = []

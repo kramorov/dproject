@@ -18,6 +18,7 @@
 Значение слота в ``selection`` — код опции (для слотов с опциями) или
 произвольное значение; сравнение — ``CuSlotRule.evaluate``.
 """
+from core.models import ConfigRuleScope
 
 
 def evaluate_rule(rule, selection):
@@ -31,11 +32,16 @@ def evaluate_rule(rule, selection):
     return rule.evaluate(current)
 
 
-def apply_rules(rules, selection):
+def apply_rules(rules, selection, *, scope='spec'):
     """Применить правила к выбору: {slot_code: состояние слота}.
 
     ``rules`` — итерируемый CuSlotRule (queryset/список);
     ``selection`` — {slot_code: value} текущего выбора.
+    ``scope`` — ось видимости ('configurator' | 'spec'): show/hide применяются,
+    только если ``rule.scope`` совпадает с осью или равен 'both';
+    block/require/set_default — действия формы, применяются только при
+    scope='configurator' (в spec-резолве не участвуют).
+
     Возвращает ``{slot_code: {visible, blocked, required, default}}``.
     """
     ordered = sorted(rules, key=lambda r: (r.priority, r.id or 0))
@@ -47,14 +53,18 @@ def apply_rules(rules, selection):
             'visible': True, 'blocked': False, 'required': False,
             'default': None,
         })
-        if rule.action == 'show':
-            state['visible'] = True
-        elif rule.action == 'hide':
-            state['visible'] = False
+        if rule.action == 'show' or rule.action == 'hide':
+            rule_scope = getattr(rule, 'scope', None) or ConfigRuleScope.BOTH
+            if rule_scope not in (scope, ConfigRuleScope.BOTH):
+                continue
+            state['visible'] = (rule.action == 'show')
         elif rule.action == 'block':
-            state['blocked'] = True
+            if scope != 'spec':
+                state['blocked'] = True
         elif rule.action == 'require':
-            state['required'] = True
+            if scope != 'spec':
+                state['required'] = True
         elif rule.action == 'set_default':
-            state['default'] = rule.action_value
+            if scope != 'spec':
+                state['default'] = rule.action_value
     return result

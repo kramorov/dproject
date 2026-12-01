@@ -248,9 +248,12 @@ function slotState(slotCode) {
   for (const r of [...rules].sort((a, b) => (a.priority - b.priority) || (a.id - b.id))) {
     const current = r.when_slot === ptCode ? value : selection[r.when_slot]
     if (!evaluate(r.operator, r.when_value, current)) continue
-    if (r.action === 'show') state.visible = true
-    else if (r.action === 'hide') state.visible = false
-    else if (r.action === 'block') state.blocked = true
+    if (r.action === 'show' || r.action === 'hide') {
+      // show/hide привязаны к оси видимости; здесь ось — форма конфигуратора.
+      const scope = r.scope || 'both'
+      if (scope !== 'both' && scope !== 'configurator') continue
+      state.visible = (r.action === 'show')
+    } else if (r.action === 'block') state.blocked = true
     else if (r.action === 'require') state.required = true
   }
   return state

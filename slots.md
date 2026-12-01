@@ -6,66 +6,77 @@
 
 ---
 
-## Статус и незавершённые шаги (handoff 2026-11-30)
+## Статус (handoff 2026-12-01)
 
-### Выполнено и закоммичено
+Всё ниже — незакоммичено (рабочее дерево: 19 изменённых + новая миграция).
+Тесты `ea_control` + `electric_actuators` — 169/169 OK, `npm run build` OK.
 
-- **§6.6** (п.1/п.2/п.4/п.5) + ревизия канон-тестов `ea_control` — коммит
-  `000422ee`.
-- **§5.1** — перенос абстракций паттерна из `ea_control/models/abstract.py` в
-  `core/models/config_pattern.py` (+ реэкспорт из `core.models`). Коммит
-  `e8f58125`.
-- **§5.10 (частично)** — два блокера fresh-миграций
-  (`core/wizard_filter_registry.py`, `pa_controls/0050`) — коммит `e8f58125`.
-- **§5.10 фикс `pneumatic_actuators/0068`** — коммит `d0417ef2`
-  (historical-модель + фиксированный список полей). Верифицирован полным
-  fresh-`migrate` 2026-11-30.
-- **Микрооптимизации** — оценены и отложены (не окупаются).
+### Выполнено (этот заход)
 
-### Незакоммичено (в работе, 2026-11-30)
+- **Две оси видимости (scope)** — полный стек (см. §1 «Две оси видимости»):
+  - `core`: `ConfigRuleScope` + `AbstractSlotRule.scope`; миграция
+    `ea_control/0037_cuslotrule_scope` (default `both`);
+  - `cu_rules.apply_rules(scope=...)`: show/hide по оси, block/require/
+    set_default — только форма; `hidden_slot_codes`/`visible_slots` получили
+    `scope='spec'`, кеш memo — scope-зависимый; `cu_package` отдаёт `scope`;
+  - фронт: `CuSlotConfigurator`, `EaControlConfigurator`, `CuEmulationPage`
+    применяют ось `configurator`; редактор «Правила» (`EaControlAdminPage`)
+    получил поле `scope`;
+  - данные: правило `PROTOCOL=DP_NONE → hide BUS_CONTROLS_OPTIONS` (both);
+  - тесты: `test_show_hide_scope`, `test_block_is_form_only`; `set_default`
+    переведён на ось формы.
 
-- **§5.10** — `options/models.py`: `encoding=std_coating.code` →
-  `encoding=std_coating.code or ''` (в свежей БД `BodyCoatingOption.code`
-  NULL → `NOT NULL`; единственное небезопасное `encoding=<dict>.code`).
-- **§6 (условные строки матрицы — редактор условий)** — полный стек:
-  - бэкенд `ea_control/services/cu_unit_matrix.py`: `_conditional_rows`,
-    `build_unit_matrix` отдаёт `conditions` у каждой опции,
-    `apply_option_conditions` (замена условий опции целиком); API
-    `unit-matrix/save/` принимает `condition_changes`;
-  - фронт `EaControlUnitsEditor.vue` («Редактор доступных опций»): у каждой
-    опции кнопка «⛭ условие» → попап «когда слот-источник ∈ опции → опция =
-    std/opt/na» (+ приоритет);
-  - фронт `EaControlAdminPage.vue` + `DictEditor.vue`: поля
-    `when_slot`/`when_operator`/`when_options` во вкладке «Матрица» + фикс
-    пустого `when_operator` (`blank` → `''`);
-  - тест `test_apply_option_conditions_roundtrip` в `tests_services.py`.
-  Проверено: `ea_control` 145/145, `npm run build` OK; резолвер применяет
-  «PROTOCOL ∈ {MB_RTU, PB_DP} → BUS_CONTROLS_OPTIONS_CHANNEL_01 = std»;
-  редактор условий визуально проверен пользователем — работает.
-- **ea-constructor учитывает условные строки** — `/admin/ea-constructor`:
-  `_control_unit_package` передаёт `snapshot=control_unit_snapshot` в
-  `build_package`; `options` принимает `control_unit_snapshot` (JSON в query);
-  фронт `App.vue` перезапрашивает пакет БУ при изменении снимка (debounce).
-  Проверено: `electric_actuators` 21/21, `npm run build` OK.
-- §5.9 (список профильных правил show/hide) — сделано ошибочно и откачено
-  (`git checkout`): нужны были условные строки §6, а не список профильных
-  правил.
+- **Multi-слоты (§6.3) — несколько std + дефолт списком**:
+  - `_enforce_single_std` больше не режет std у multi;
+  - `get_profile_defaults` для multi возвращает список кодов;
+  - `_resolve_effective` считает std по эффективной `availability`
+    (na-переопределение вытесняет std), а не по `is_default`;
+  - фронт `reconcileMultiDefaults`/`applyDefaults` — multi-aware;
+  - тест `test_multi_slot_multiple_std_and_list_defaults`.
 
-### Незавершённые шаги (порядок)
+- **Спецификация ea-constructor**:
+  - текстовое описание БУ (`{cu_block}`) — только в общем описании ЭП, из
+    спецификации убрано; БУ в спеке — структура слотов (`_cu_spec_groups`);
+  - `build_specification` отдаёт `value_name` (короткие имена); multi в спеке —
+    список выбранных, пустые слоты не печатаются.
 
-1. **Визуальная проверка остальных вкладок `/admin/ea-control`** (§4 п.2):
-   «Конфигуратор опций» (две карточки опций), «Превью БУ» (автоскрытие/
-   read-only), «Описание БУ», «Тест фильтров» (поток смены опции
-   модификации) — chrome-devtools/playwright в сессии недоступны; сделать
-   на машине с браузером.
+- **Через-модель температуры (вне слотовой системы)**:
+  - схлопнуты пары `LT`/`VLT`: удалены 11 строк `MOTOR_CIRCUIT`, оставлены
+    `encoding='LT'/'VLT'` (SEPARATE_LINE) + `STD`; дедуп из
+    `get_available_options` убран;
+  - `heater_supply` и ext-код остаются в модели (решение: из слотов не берём,
+    пока не решён переход слотовой модели на FK).
 
-### Открытые вопросы (решено 2026-11-30)
+- **Прочее**:
+  - `build_package` мемоизация структуры: 55→29 запросов (~0.8с→~0.25с);
+    тест `test_package_query_count` 36→17;
+  - рендер дерева секций (рекурсивный `flatSections` — вложенные SET_UP/LOG
+    и др. снова видны);
+  - убран лишний повторный GET /options в `ea-constructor/App.vue`;
+  - удалены битые кнопки «Экспорт/Импорт матрицы сигналов» из админки серии
+    (старая сигнальная матрица).
 
-- §5.10 — контрольная точка = полный `migrate` до конца + тест
-  `electric_actuators` на копии рабочей БД (21/21). На свежей БД 2
-  data-dependent теста (`EquipmentType 'electric-actuator'`) падают — решено
-  «оставить как есть» (классификатор `EquipmentType` по «варианту C» не
-  сидится миграциями).
+### Незавершённое / открытые вопросы
+
+1. **Визуальная проверка в браузере** — `/admin/ea-constructor` (выбор БУ,
+   вложенные узлы, multi в спеке, scope-скрытие) и остальные вкладки
+   `/admin/ea-control`. chrome-devtools/playwright: установлен портативный
+   Node 24 + `[extension_host] node` (проверено `codewhale mcp connect`);
+   текущая сессия держит старый хост — после перезапуска подключатся.
+
+2. **Данные: рассинхрон `is_default` ↔ `availability`** — строки вроде
+   `H_NO`/`IND_OPEN_NONE` имеют `availability=na` при `is_default=True`
+   (`save()` не сбрасывает is_default при смене на na/opt). Резолвер теперь
+   доверяет `availability`; `is_default` стоит синхронизировать в данных.
+
+3. **Один сохранённый конструктор** — `id=18` (`CLFZE090…LM…`) ссылался на
+   удалённую `MOTOR_CIRCUIT`-опцию температуры; после схлопывания его
+   `selected_temperature=NULL`, надо перевыбрать и пересохранить.
+
+4. **Температура ↔ обогрев (слоты)** — отложено: в слотах анализировать
+   температурное исполнение и проставлять обогреву std/opt; делать после
+   решения «переводить ли слотовую модель на FK». Сейчас суффикс `M` в
+   `_temp_ext` фактически недостижим (MOTOR_CIRCUIT удалён) — осознанно.
 
 ---
 
@@ -277,6 +288,33 @@ none-опциями (2: TURN_COUNTER/MOTOR_STARTER). Bare-строки матр�
   источник принял значение X → опции слота-цели получают доступность
   std/opt/na». Это не отдельная сущность, а достройка Паттерна А.
 
+### Две оси видимости (форма vs спецификация)
+
+Правило `show`/`hide` управляет видимостью **слота** на одной из двух осей
+(решение 2026-12-01):
+
+- `configurator` — форма/фильтры конфигуратора: что показывать пользователю
+  для выбора;
+- `spec` — спецификация/описание/отчёт/экспорт: что печатать заказчику;
+- `both` — обе оси (дефолт).
+
+Ось задаётся полем `scope` у `AbstractSlotRule` (`ConfigRuleScope`) и значима
+только для `show`/`hide`. Действия `block`/`require`/`set_default` — всегда про
+форму (ось `configurator`), в `spec`-резолве не участвуют.
+
+Разрешение оси `X`: слот видим, если нет применимого `hide` для `X`;
+применимые `show`/`hide` — с `scope ∈ {X, both}`, сортировка по `priority`
+(больше — позже, перезаписывает). `block`/`require`/`set_default` остаются
+формой и в эту ось не входят.
+
+Гранулярность — **только слот**. Видимость опций внутри слота отдельно не
+вводим: она уже выражена доступностью матрицы (`std`/`opt`/`na`). Пример
+«Настройки сетевого интерфейса (Modbus / Profibus)»: слот целиком скрывается
+правилом `PROTOCOL=DP_NONE → hide` (scope `both`), а какие опции `std`/`na`
+при выбранном протоколе — условными строками матрицы. В форме `na`-опции
+серятся и disabled, в спецификации печатаются только выбранные (`std`)
+значения; пустой слот в спецификацию не попадает.
+
 ### Граница «узел дерева vs опция изделия»
 
 БУ — **не узел дерева**, а опция слота-селектора типа изделия `control_unit`
@@ -307,8 +345,8 @@ none-опциями (2: TURN_COUNTER/MOTOR_STARTER). Bare-строки матр�
   `is_default`, `bundle`, `conflicts` (M2M self), `encoding`/`ext_encoding`,
   `name`, `description`, `sorting_order`; `save()` ставит std → is_default.
 - `AbstractSlotRule` — правило: `when_operator`, `when_value` (JSON), `action`
-  (show/hide/block/require/set_default), `action_value` (JSON), `priority`,
-  `is_active`.
+  (show/hide/block/require/set_default), `scope` (ось видимости show/hide:
+  configurator/spec/both), `action_value` (JSON), `priority`, `is_active`.
 - `AbstractConfigSnapshot` — снимок: `config_snapshot` (JSON) + методы
   `set_option`/`get_option`/`apply_defaults`/`full_code`.
 
@@ -340,7 +378,8 @@ none-опциями (2: TURN_COUNTER/MOTOR_STARTER). Bare-строки матр�
   (`control_signal`/`feedback_signal`/`protocol`/`device`/`heater_supply`).
   CheckConstraints «один скоуп» и «одна нагрузка»; строки с пустым скоупом —
   профиль (дефолты) типа БУ.
-- `CuSlotRule(AbstractSlotRule)` — `when_slot`/`target_slot` FK + `evaluate()`.
+- `CuSlotRule(AbstractSlotRule)` — `when_slot`/`target_slot` FK + `evaluate()`;
+  `scope` — ось видимости show/hide (§1 «Две оси видимости»).
 
 ### Физическая модель БУ (`models/control_unit.py`)
 

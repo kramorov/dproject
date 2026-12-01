@@ -1,6 +1,7 @@
 <template>
   <div class="cu-slots">
-    <div v-for="section in sectionTree" :key="section.code" class="cu-section">
+    <div v-for="section in flatSections" :key="section.code"
+         class="cu-section" :class="{ nested: section.depth > 0 }">
       <h4 class="cu-section-title">{{ section.name }}</h4>
       <template v-for="slot in slotsOf(section)" :key="slot.code">
         <div v-if="slotState(slot.code).visible && availableOptions(slot).length"
@@ -55,6 +56,7 @@ const props = defineProps({
 const emit = defineEmits(['update:modelValue'])
 
 const selection = reactive({})
+let prevDefaults = {}
 
 const sectionTree = computed(() => {
   if (!props.pkg) return []
@@ -69,6 +71,21 @@ const sectionTree = computed(() => {
     }
   }
   return roots
+})
+
+// Плоский depth-first обход дерева секций: корень → его слоты → дети по
+// sorting_order (как в cu_description.visible_slots). Иначе вложенные секции
+// (SET_UP, LOG и т.п.) не рендерились — шаблон обходил только корни.
+const flatSections = computed(() => {
+  const out = []
+  const walk = (nodes, depth) => {
+    for (const node of nodes) {
+      out.push({ ...node, depth })
+      walk(node.children || [], depth + 1)
+    }
+  }
+  walk(sectionTree.value, 0)
+  return out
 })
 
 function slotsOf(section) {
@@ -92,9 +109,12 @@ function slotState(slotCode) {
   for (const r of [...rules].sort((a, b) => (a.priority - b.priority) || (a.id - b.id))) {
     const current = r.when_slot === 'control_unit' ? value : selection[r.when_slot]
     if (!evaluate(r.operator, r.when_value, current)) continue
-    if (r.action === 'show') state.visible = true
-    else if (r.action === 'hide') state.visible = false
-    else if (r.action === 'block') state.blocked = true
+    if (r.action === 'show' || r.action === 'hide') {
+      // show/hide привязаны к оси видимости; здесь ось — форма конфигуратора.
+      const scope = r.scope || 'both'
+      if (scope !== 'both' && scope !== 'configurator') continue
+      state.visible = (r.action === 'show')
+    } else if (r.action === 'block') state.blocked = true
     else if (r.action === 'require') state.required = true
     else if (r.action === 'set_default') state.default = r.action_value
   }
@@ -144,19 +164,51 @@ function applyDefaults() {
     if (selection[slotCode] === undefined) selection[slotCode] = optionCode
   }
   for (const slot of props.pkg.slots) {
-    if (selection[slot.code] === undefined) {
-      const def = slot.options.find(o => o.is_default && o.availability !== null)
-      if (def) selection[slot.code] = def.code
+    if (selection[slot.code] !== undefined) continue
+    const defs = (slot.options || []).filter(o => o.is_default && o.availability !== null)
+    if (!defs.length) continue
+    if (slot.selection_mode === 'multi') selection[slot.code] = defs.map(o => o.code)
+    else selection[slot.code] = defs[0].code
+  }
+}
+
+// Для multi-слотов std — предвыборы (их может быть несколько). При пересчёте
+// пакета (например, сменили PROTOCOL) применяем новые std-дефолты, только
+// если слот не отклонялся пользователем от прежних дефолтов; иначе сохраняем
+// выбор, выкидывая ставшие недоступными опции.
+function reconcileMultiDefaults() {
+  if (!props.pkg) return
+  const newDefaults = props.pkg.defaults || {}
+  for (const slot of props.pkg.slots || []) {
+    if (slot.selection_mode !== 'multi') continue
+    const available = new Set(
+      (slot.options || []).filter(o => o.availability !== null).map(o => o.code))
+    const cur = selection[slot.code]
+    // legacy-скаляр (старый снимок) нормализуем в список
+    const list = Array.isArray(cur) ? cur : (cur != null ? [cur] : [])
+    const oldDef = prevDefaults[slot.code]
+    const newDef = newDefaults[slot.code]
+    const atDefaults = cur === undefined || (
+      Array.isArray(oldDef) && Array.isArray(newDef)
+      && list.length === oldDef.length
+      && list.every(c => oldDef.includes(c)))
+    if (atDefaults && Array.isArray(newDef)) {
+      selection[slot.code] = [...newDef]
+    } else {
+      selection[slot.code] = list.filter(c => available.has(c))
     }
   }
+  prevDefaults = { ...newDefaults }
 }
 
 function buildSelection() {
   for (const k of Object.keys(selection)) delete selection[k]
-  Object.assign(selection, props.modelValue || {})
+  const prev = props.modelValue || {}
+  for (const [k, v] of Object.entries(prev)) selection[k] = v
   if (props.pkg?.unit?.option_code) {
     selection['control_unit'] = props.pkg.unit.option_code
   }
+  reconcileMultiDefaults()
   applyDefaults()
   emitSnapshot()
 }
@@ -176,7 +228,9 @@ watch(() => props.pkg, (v) => { if (v) buildSelection() }, { immediate: true })
 <style scoped>
 .cu-slots { display: flex; flex-direction: column; gap: 10px; }
 .cu-section { border: 1px solid #e0e0e0; border-radius: 6px; padding: 10px; }
+.cu-section.nested { margin-left: 16px; }
 .cu-section-title { margin: 0 0 8px; font-size: 14px; color: #2c6fb0; }
+.cu-section.nested .cu-section-title { font-size: 13px; color: #1f5a8a; }
 .cu-slot { margin-bottom: 10px; }
 .cu-slot.blocked { opacity: .55; }
 .cu-slot-head { display: flex; gap: 8px; align-items: baseline; margin-bottom: 4px; }

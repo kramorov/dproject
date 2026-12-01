@@ -146,7 +146,12 @@
                 <h4 class="spec-group-title">{{ gtitle }}</h4>
                 <div v-for="(value, label) in group" :key="label" class="spec-row">
                   <span class="spec-label">{{ label }}</span>
-                  <span class="spec-value">{{ value }}</span>
+                  <span class="spec-value">
+                    <template v-if="Array.isArray(value)">
+                      <div v-for="(v, i) in value" :key="i" class="spec-value-item">{{ v }}</div>
+                    </template>
+                    <template v-else>{{ value }}</template>
+                  </span>
                 </div>
               </div>
             </div>
@@ -388,7 +393,7 @@ async function loadOptions() {
   const mliId = form.selected_model_line_item
   const psId = form.selected_power_supply
   const snap = form.control_unit_snapshot || {}
-  lastFetchedSnapshot = JSON.stringify(snap)
+  lastFetchedSnapshot = snapshotKey(snap)
   return api.getOptions(mliId, psId, form.selected_control_unit, snap)
 }
 
@@ -454,6 +459,28 @@ let previewTimer = null
 // --- перерезолв пакета БУ при изменении снимка (условные строки §6) ---
 let lastFetchedSnapshot = null
 let cuRefreshTimer = null
+
+// Каноничный ключ снимка: порядок ключей не важен (JSON.stringify зависит от
+// порядка вставки — снимок от дочернего компонента и дефолты пакета могут
+// иметь разный порядок ключей).
+function snapshotKey(snap) {
+  const obj = snap || {}
+  return JSON.stringify(Object.keys(obj).sort().map(k => [k, obj[k]]))
+}
+
+// Дефолтный снимок, который дочерний CuSlotConfigurator сэмитит сразу после
+// получения пакета (pkg.defaults + std-опции). Используется, чтобы отличить
+// эхо дефолтов от реального изменения выбора пользователя.
+function packageDefaultSnapshot(pkg) {
+  if (!pkg) return {}
+  const out = {}
+  for (const slot of pkg.slots || []) {
+    const def = (slot.options || []).find(o => o.is_default && o.availability !== null)
+    if (def) out[slot.code] = def.code
+  }
+  Object.assign(out, pkg.defaults || {})
+  return out
+}
 watch(() => ({ ...form }), () => {
   if (!form.selected_model_line_item) return
   clearTimeout(previewTimer)
@@ -469,11 +496,21 @@ watch(() => ({ ...form }), () => {
 
 function onSnapshotChange(snap) {
   form.control_unit_snapshot = snap || {}
+  const key = snapshotKey(form.control_unit_snapshot)
+  const defaultsKey = snapshotKey(packageDefaultSnapshot(controlUnitPackage.value))
+  // Эхо дефолтов после сброса снимка (смена БУ): пакет только что запрошен с
+  // пустым снимком, а дочерний компонент вернул те же дефолты — повторный
+  // GET /options не нужен. Реальное изменение «назад к дефолту» здесь НЕ
+  // гасится: тогда lastFetchedSnapshot уже не пустой, и перерезолв пойдёт.
+  if (key === defaultsKey && lastFetchedSnapshot === snapshotKey({})) {
+    lastFetchedSnapshot = key
+    return
+  }
   scheduleCuRefresh()
 }
 
 function scheduleCuRefresh() {
-  const key = JSON.stringify(form.control_unit_snapshot || {})
+  const key = snapshotKey(form.control_unit_snapshot || {})
   if (key === lastFetchedSnapshot) return
   clearTimeout(cuRefreshTimer)
   cuRefreshTimer = setTimeout(refreshCuPackage, 150)
@@ -481,7 +518,7 @@ function scheduleCuRefresh() {
 
 async function refreshCuPackage() {
   if (!form.selected_model_line_item || !form.selected_control_unit) return
-  const key = JSON.stringify(form.control_unit_snapshot || {})
+  const key = snapshotKey(form.control_unit_snapshot || {})
   if (key === lastFetchedSnapshot) return
   try {
     options.value = (await loadOptions()).data
@@ -587,4 +624,5 @@ h3 { font-size: 15px; color: #555; margin: 16px 0 8px; }
 .spec-row { display: flex; gap: 12px; padding: 3px 0; }
 .spec-label { flex: 0 0 46%; color: #666; }
 .spec-value { flex: 1; color: #1a1a2e; word-break: break-word; }
+.spec-value-item { padding: 1px 0; }
 </style>

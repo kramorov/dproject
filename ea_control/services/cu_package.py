@@ -12,9 +12,10 @@
 """
 from core.utils.localization import pick_i18n
 
-from ea_control.models import CuSlot, CuSlotOption, CuSlotRule
+from ea_control.models import (CuSectionNode, CuSlot, CuSlotRule)
 from core.models import ConfigSlotKind
-from ea_control.services.cu_description import (build_description,
+from ea_control.services.cu_description import (_product_type_option,
+                                                 build_description,
                                                  _slot_options_prefetch)
 from ea_control.services.cu_code import build_codes
 from ea_control.services.cu_matrix import (get_product_type_slot,
@@ -49,18 +50,33 @@ def build_package(control_unit, *, model_line=None, body=None,
 
     product_type_slot = get_product_type_slot()
     product_type_code = product_type_slot.code if product_type_slot else None
-    unit_option_code = (CuSlotOption.objects.filter(
-        slot__slot_kind=ConfigSlotKind.SUBTYPE,
-        control_unit=control_unit).values_list('code', flat=True).first() or '')
+    unit_opt = _product_type_option(control_unit)
+    unit_option_code = unit_opt.code if unit_opt else ''
     defaults = get_profile_defaults(control_unit, power_supply=power_supply,
                                     mode=mode, snapshot=snapshot)
 
-    # опции слотов: каталог + доступность из матрицы
+    # Статическая структура (слоты/узлы/правила/опция типа) — один набор
+    # запросов. Ниже передаётся в build_description/build_codes как ``memo``,
+    # чтобы visible_slots и структурный код не перечитывали её повторно.
     slots = list(CuSlot.objects.filter(is_active=True)
                  .exclude(slot_kind=ConfigSlotKind.SUBTYPE)
                  .select_related('section')
                  .prefetch_related(_slot_options_prefetch())
                  .order_by('sorting_order', 'code'))
+    all_nodes = list(CuSectionNode.objects.all()
+                     .order_by('sorting_order', 'code'))
+    rules = list(CuSlotRule.objects.filter(is_active=True)
+                 .select_related('when_slot', 'target_slot')
+                 .order_by('-priority', 'id'))
+    memo = {
+        'slots': slots,
+        'all_nodes': all_nodes,
+        'rules': rules,
+        'unit_opt': unit_opt,
+        'product_type_slot': product_type_slot,
+    }
+
+    # опции слотов: каталог + доступность из матрицы
     slots_payload = []
     for slot in slots:
         slot_resolved = resolved.get(slot.code, {})
@@ -86,22 +102,21 @@ def build_package(control_unit, *, model_line=None, body=None,
             })
         slots_payload.append(_slot_payload(slot, options_payload, locale))
 
-    # узлы-секции (дерево)
-    from ea_control.models import CuSectionNode
-    sections = []
-    nodes = list(CuSectionNode.objects.filter(is_active=True)
-                 .select_related('parent')
-                 .order_by('sorting_order', 'code'))
-    for node in nodes:
-        sections.append({
+    # узлы-секции (дерево) — из уже загруженных all_nodes (активные), без
+    # отдельного запроса; parent_code резолвится по id (включая неактивных
+    # родителей — как раньше через node.parent.code).
+    code_by_id = {n.id: n.code for n in all_nodes}
+    sections = [
+        {
             'code': node.code,
             'name': pick_i18n(node.name_i18n, locale, fallback=node.name),
-            'parent_code': node.parent.code if node.parent_id else None,
-        })
+            'parent_code': (code_by_id.get(node.parent_id)
+                            if node.parent_id else None),
+        }
+        for node in all_nodes
+        if node.is_active
+    ]
 
-    rules = list(CuSlotRule.objects.filter(is_active=True)
-                 .select_related('when_slot', 'target_slot')
-                 .order_by('-priority', 'id'))
     slot_codes = {s['code'] for s in slots_payload}
     rules_payload = []
     for rule in rules:
@@ -116,6 +131,7 @@ def build_package(control_unit, *, model_line=None, body=None,
             'operator': rule.when_operator,
             'when_value': rule.when_value,
             'action': rule.action,
+            'scope': rule.scope,
             'target_slot': rule.target_slot.code,
             'action_value': rule.action_value,
             'priority': rule.priority,
@@ -137,7 +153,7 @@ def build_package(control_unit, *, model_line=None, body=None,
             'description': build_description(
                 control_unit, snapshot=snapshot, locale=locale,
                 power_supply=power_supply, mode=mode,
-                resolved=resolved, defaults=defaults),
+                resolved=resolved, defaults=defaults, memo=memo),
             'brand_name': str(control_unit.brand) if control_unit.brand_id else '',
         },
         'sections': sections,
@@ -149,5 +165,5 @@ def build_package(control_unit, *, model_line=None, body=None,
                       power_supply=power_supply, mode=mode,
                       model_line=model_line,
                       body=body, model_line_item=model_line_item,
-                      resolved=resolved, defaults=defaults),
+                      resolved=resolved, defaults=defaults, memo=memo),
     }

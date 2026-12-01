@@ -103,8 +103,8 @@ class CuDescriptionGeneratorTests(TestCase):
         spec = build_specification(self.basic)
         slots = {s['code']: s
                  for sec in spec['sections'] for s in sec['slots']}
-        self.assertEqual(slots['IND_OPEN']['value'], 'Нет')
-        self.assertEqual(slots['IND_OPEN']['value_description'], 'Нет')
+        self.assertEqual(slots['IND_RUN']['value'], 'Нет')
+        self.assertEqual(slots['IND_RUN']['value_description'], 'Нет')
 
     def test_value_description_from_payload_record(self):
         """Колонка «Описание» объектной опции — описание справочной
@@ -225,7 +225,8 @@ class CuDescriptionGeneratorTests(TestCase):
         self.assertEqual(decoded['slots']['CMD_WIRING'], ['W_EXT_220'])
         self.assertEqual(decoded['slots']['CMD_STOP'], ['CMD_STOP_NONE'])
         self.assertEqual(decoded['slots']['ACTUATOR_HEATER'], ['H_SEP_Copy'])
-        self.assertEqual(decoded['slots']['CU_HEATER'], ['H_NO'])
+        # H_NO у BASIC — na (обогрев БУ не конфигурируется) → в коде пусто
+        self.assertEqual(decoded['slots']['CU_HEATER'], [])
 
     def test_article_uses_snapshot_choice(self):
         article = assemble_article(

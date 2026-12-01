@@ -66,6 +66,18 @@ class ConfigRuleAction(models.TextChoices):
     SET_DEFAULT = 'set_default', _('Выставить по умолчанию')
 
 
+class ConfigRuleScope(models.TextChoices):
+    """Ось видимости правила show/hide (slots.md §«Две оси видимости»).
+
+    Показывать/скрывать слот можно отдельно в форме конфигуратора и в
+    спецификации/описании; ``both`` — обе оси (дефолт). Значимо только для
+    ``show``/``hide``: block/require/set_default всегда про форму.
+    """
+    CONFIGURATOR = 'configurator', _('Форма конфигуратора')
+    SPEC = 'spec', _('Спецификация/описание')
+    BOTH = 'both', _('Обе оси')
+
+
 class ConfigRuleOperator(models.TextChoices):
     """Оператор сравнения when-условия (отладочный словарь).
 
@@ -592,6 +604,14 @@ class AbstractSlotRule(CopyMixin, models.Model):
         max_length=20, choices=ConfigRuleAction.choices,
         verbose_name=_("Действие"),
         help_text=_("show/hide/block/require/set_default для target-слота"),
+    )
+    scope = models.CharField(
+        max_length=20, choices=ConfigRuleScope.choices,
+        default=ConfigRuleScope.BOTH,
+        verbose_name=_("Ось видимости"),
+        help_text=_("Для show/hide: где применяется — форма (configurator), "
+                    "спецификация (spec) или обе (both). block/require/"
+                    "set_default всегда про форму."),
     )
     priority = models.IntegerField(
         default=0,
