@@ -6,12 +6,24 @@
 
 ---
 
-## Статус (handoff 2026-12-01)
+## Статус (handoff 2026-12-02)
 
-Всё ниже — незакоммичено (рабочее дерево: 19 изменённых + новая миграция).
-Тесты `ea_control` + `electric_actuators` — 169/169 OK, `npm run build` OK.
+Заход 2026-12-01 закоммичен (`b70be966 work-2026-12-01`). Поверх него в этой
+сессии:
 
-### Выполнено (этот заход)
+- **Рассинхрон `is_default` ↔ `availability`** — исправлен (21 строка);
+  обратная ветка в `AbstractSlotMatrixEntry.save()`; тест
+  `test_non_std_clears_default`.
+- **Докстринги моделей слотовой системы** — проверены: у всех моделей
+  подробные докстринги, дополнений не потребовалось.
+- **«Незавершённое / открытые вопросы»** — все 4 пункта закрыты (см. ниже);
+  на этом заход заканчиваем, переходим к другой задаче.
+
+Проверено в этой сессии: `CuMatrixEntryTests` 8/8 OK, `makemigrations --check`
+— чисто. Полный прогон 169/169 — из handoff 2026-12-01 (до правок этой
+сессии).
+
+### Выполнено (заход 2026-12-01)
 
 - **Две оси видимости (scope)** — полный стек (см. §1 «Две оси видимости»):
   - `core`: `ConfigRuleScope` + `AbstractSlotRule.scope`; миграция
@@ -58,25 +70,27 @@
 
 ### Незавершённое / открытые вопросы
 
-1. **Визуальная проверка в браузере** — `/admin/ea-constructor` (выбор БУ,
-   вложенные узлы, multi в спеке, scope-скрытие) и остальные вкладки
-   `/admin/ea-control`. chrome-devtools/playwright: установлен портативный
-   Node 24 + `[extension_host] node` (проверено `codewhale mcp connect`);
-   текущая сессия держит старый хост — после перезапуска подключатся.
+1. **Визуальная проверка в браузере** — выполнено пользователем
+   (2026-12-02): `/admin/ea-constructor` и вкладки `/admin/ea-control`
+   проверены, работает.
 
-2. **Данные: рассинхрон `is_default` ↔ `availability`** — строки вроде
-   `H_NO`/`IND_OPEN_NONE` имеют `availability=na` при `is_default=True`
-   (`save()` не сбрасывает is_default при смене на na/opt). Резолвер теперь
-   доверяет `availability`; `is_default` стоит синхронизировать в данных.
+2. **Данные: рассинхрон `is_default` ↔ `availability`** — исправлено
+   (2026-12-02): 21 строка приведена к инварианту
+   `is_default ⇔ availability='std'`; в `AbstractSlotMatrixEntry.save()`
+   добавлена обратная ветка (не-std сбрасывает `is_default`); тест
+   `test_non_std_clears_default`.
 
 3. **Один сохранённый конструктор** — `id=18` (`CLFZE090…LM…`) ссылался на
    удалённую `MOTOR_CIRCUIT`-опцию температуры; после схлопывания его
    `selected_temperature=NULL`, надо перевыбрать и пересохранить.
+   Снято: таблица карточек каталога пуста (0 строк), записи с кодом
+   `CLFZE…LM…` нет — перевыбирать нечего.
 
-4. **Температура ↔ обогрев (слоты)** — отложено: в слотах анализировать
-   температурное исполнение и проставлять обогреву std/opt; делать после
-   решения «переводить ли слотовую модель на FK». Сейчас суффикс `M` в
-   `_temp_ext` фактически недостижим (MOTOR_CIRCUIT удалён) — осознанно.
+4. **Температура ↔ обогрев (слоты)** — выполнено (2026-12-01, вне слотовой
+   системы): пары `LT`/`VLT` схлопнуты, `MOTOR_CIRCUIT` удалён (0 строк),
+   остались `SEPARATE_LINE` + `STD`; слотовая аналитика не требуется
+   (`heater_supply`/ext-код — в через-модели, из слотов не берём до
+   перехода на FK).
 
 ---
 
@@ -343,7 +357,8 @@ none-опциями (2: TURN_COUNTER/MOTOR_STARTER). Bare-строки матр�
   `description`, `sorting_order`, `is_active`.
 - `AbstractSlotMatrixEntry` — строка матрицы: `availability` (std/opt/na),
   `is_default`, `bundle`, `conflicts` (M2M self), `encoding`/`ext_encoding`,
-  `name`, `description`, `sorting_order`; `save()` ставит std → is_default.
+  `name`, `description`, `sorting_order`; `save()` синхронизирует
+  `is_default` с `availability` (std → True, иначе → False).
 - `AbstractSlotRule` — правило: `when_operator`, `when_value` (JSON), `action`
   (show/hide/block/require/set_default), `scope` (ось видимости show/hide:
   configurator/spec/both), `action_value` (JSON), `priority`, `is_active`.
@@ -1358,11 +1373,12 @@ POSI AR01), 69 слотов (23 value / 46 object). Счётчики в §2 «Д
 10. **Починка свежей цепочки миграций (fresh-установка).** Частично сделано
     2026-10-31: `electric_actuators/0030` (снятие FK перед удалением id
     через-модели), `electric_actuators/0031` (возврат FK на parent-link PK),
-    `options/0002` (дубль CreateModel убран). Дальше падает
-    `pa_controls/0050_posi_feedback_seed` — data-миграция ищет словари
+    `options/0002` (дубль CreateModel убран). Дальше падало
+    `pa_controls/0050_posi_feedback_seed` — data-миграция искала словари
     (ContactForm/ContactState/SignalType/LimitSwitchSensorVariety) через
-    `.first()`, на свежей БД их ещё нет — нужно get_or_create внутри
-    миграции. После — прогнать полный `migrate` на scratch-БД до конца и
+    `.first()`, на свежей БД их не было — исправлено 2026-12-01:
+    `get_or_create` внутри миграции добавлен. Осталось прогнать полный
+    `migrate` на scratch-БД до конца и
     фиксить следующие сломанные звенья (тест `electric_actuators` на свежей
     БД — контрольная точка).
 11. **Убрать legacy `params.ControlUnitInstalledOption`** (справочник БУ, 20 записей) —

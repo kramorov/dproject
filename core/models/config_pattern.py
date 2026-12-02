@@ -442,7 +442,7 @@ class AbstractSlotMatrixEntry(CopyMixin, models.Model):
 
     Методы:
 
-    - ``save()`` — std → is_default=True;
+    - ``save()`` — std ↔ is_default (std → True, иначе → False);
     - ``localized_name(locale)`` — имя + суффикс «(Стандарт)/(Опция)»;
     - ``_base_name(locale)`` — хук имени: наследник переопределяет, чтобы
       выводить имя из своей полезной нагрузки (сигнал/устройство/слот).
@@ -523,9 +523,8 @@ class AbstractSlotMatrixEntry(CopyMixin, models.Model):
         return self.name or self.localized_name()
 
     def save(self, *args, **kwargs):
-        """std-строки всегда помечаются предвыбором (is_default=True)."""
-        if self.availability == ConfigAvailability.STD:
-            self.is_default = True
+        """Синхронизирует is_default с availability: std → True, иначе → False."""
+        self.is_default = self.availability == ConfigAvailability.STD
         super().save(*args, **kwargs)
 
     def _base_name(self, locale=None):

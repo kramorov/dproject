@@ -256,6 +256,16 @@ class CuMatrixEntryTests(CuConfigTestCase):
         row.refresh_from_db()
         self.assertTrue(row.is_default)
 
+    def test_non_std_clears_default(self):
+        """Смена availability со std на na сбрасывает is_default (slots.md)."""
+        row = self._row(control_signal=self.ctrl_signal,
+                        availability=ConfigAvailability.STD)
+        row.save()
+        row.availability = ConfigAvailability.NA
+        row.save()
+        row.refresh_from_db()
+        self.assertFalse(row.is_default)
+
     def test_localized_name_suffix(self):
         row = self._row(control_signal=self.ctrl_signal,
                         availability=ConfigAvailability.OPT)
