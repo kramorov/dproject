@@ -25,20 +25,65 @@ from configurator.services.registry import get_product_model_class
 logger = logging.getLogger(__name__)
 
 
+def get_filter_definitions_for_model(model_class) -> list:
+    """FilterDefinition-список для модели — из класса или wizard-реестра.
+
+    Это единый источник правды для опций и отбора каталога.
+    """
+    if hasattr(model_class, 'FILTER_DEFINITIONS') and model_class.FILTER_DEFINITIONS:
+        return list(model_class.FILTER_DEFINITIONS)
+
+    from django.contrib.contenttypes.models import ContentType
+    from core.wizard_filter_registry import get_filter_definitions_for_ct
+    try:
+        ct_id = ContentType.objects.get_for_model(model_class).id
+    except Exception:
+        return []
+    return list(get_filter_definitions_for_ct(ct_id) or [])
+
+
+def _build_filter_params(component: ComponentRequirement) -> dict:
+    """Собирает params для apply_filters_and_split из требований компонента.
+
+    Ключи — param_name из FilterDefinition (совпадают с own_requirements
+    фронта и cascade_params из DerivationRule).
+    """
+    params: dict[str, Any] = {}
+
+    # Глобальные требования сборки → каталожные параметры
+    g = component.assembly.global_requirements or {} if component.assembly else {}
+    if g.get('exd'):
+        params['exd_id'] = g['exd']
+    if g.get('temp_min') is not None:
+        params['work_temp_min'] = g['temp_min']
+    if g.get('temp_max') is not None:
+        params['work_temp_max'] = g['temp_max']
+
+    params.update(component.own_requirements or {})
+    params.update(component.cascade_params or {})
+    return params
+
+
+def _serialize_catalog_candidate(obj) -> dict:
+    """Минимальная сериализация кандидата для configurator-фронта."""
+    return {
+        'id': obj.id,
+        'name': getattr(obj, 'name', '') or str(obj),
+        'code': getattr(obj, 'code', '') or '',
+    }
+
+
 def filter_by_requirements(
     component: ComponentRequirement,
     max_results: int = 100,
 ) -> dict:
     """
-    Подбирает продукты по effective_requirements компонента.
+    Подбирает продукты по требованиям компонента через каталожный механизм.
 
     Для pneumatic-actuator — делегирует в PA selector
     (TorqueSelectorService + find_suitable_actuators).
-    Для остальных типов — использует ParameterBinding/ParameterRule.
-
-    Args:
-        component: ComponentRequirement с заполненным effective_requirements.
-        max_results: Максимальное количество кандидатов.
+    Для остальных типов — FilterDefinition + apply_filters_and_split
+    (тот же отбор, что на страницах каталога).
 
     Returns:
         {'candidates': [...], 'total': N, 'relaxed': bool, 'relaxation_detail': str}
@@ -50,62 +95,44 @@ def filter_by_requirements(
     if component.equipment_type.code == 'pneumatic-actuator':
         return _filter_pa_selector(component)
 
-    effective = component.effective_requirements or {}
-    if not effective:
-        return _empty_result("No effective_requirements")
-
     try:
         model_class = get_product_model_class(component.equipment_type)
     except KeyError as e:
         return _empty_result(str(e))
 
-    # 1. Загружаем все ParameterBinding для этого типа
-    bindings = _load_bindings(component.equipment_type)
-
-    # 2. Разделяем параметры на hard и soft
-    hard_q = Q()
-    soft_params: list[tuple[ParameterBinding, Any, int]] = []
-
-    for param_name, value in effective.items():
-        binding = bindings.get(param_name)
-        if not binding:
-            continue  # параметр без привязанного правила — пропускаем
-
-        rule = binding.rule
-        if rule.hardness == 'hard':
-            q = _build_q_from_binding(binding, value)
-            if q is not None:
-                hard_q &= q
-        else:
-            soft_params.append((binding, value, rule.priority))
-
-    # 3. HARD FILTER
-    candidates = model_class.objects.filter(hard_q, is_active=True)
-
-    # 4. RELAX — если кандидатов нет
-    relaxed = False
-    relaxation_detail = ""
-    if not candidates.exists() and soft_params:
-        candidates, relaxed, relaxation_detail = _relax_soft_params(
-            soft_params, hard_q, model_class
+    filter_defs = get_filter_definitions_for_model(model_class)
+    if not filter_defs:
+        return _empty_result(
+            f"No filter definitions registered for '{component.equipment_type.code}'"
         )
 
-    # 5. SCORE + сортировка
-    if soft_params and candidates.exists():
-        candidates = _score_and_sort(candidates, soft_params)
+    if not hasattr(model_class, 'apply_filters_and_split'):
+        return _empty_result(
+            f"Model '{model_class.__name__}' does not support catalog filtering"
+        )
 
-    # 6. Сериализация
-    total = len(candidates) if isinstance(candidates, list) else candidates.count()
-    result_candidates = []
-    for obj in candidates[:max_results]:
-        result_candidates.append(_serialize_candidate(obj, soft_params))
+    params = _build_filter_params(component)
+    if not params:
+        return _empty_result("No requirements to filter by")
 
-    # 7. Сохраняем результат
+    params['limit'] = max_results
+    params['offset'] = 0
+
+    result = model_class.apply_filters_and_split(
+        params=params,
+        filter_definitions=filter_defs,
+        base_queryset=model_class.objects.filter(is_active=True),
+        split_mode='off',
+        serializer=_serialize_catalog_candidate,
+    )
+
+    candidates = result.get('data', [])
     component.filter_results = {
-        'candidates': result_candidates,
-        'total': total,
-        'relaxed': relaxed,
-        'relaxation_detail': relaxation_detail,
+        'candidates': candidates,
+        'total': result.get('total', len(candidates)),
+        'relaxed': False,
+        'relaxation_detail': '',
+        'filters_applied': result.get('filters_applied', {}),
     }
     component.status = 'filtered'
     component.save(update_fields=['filter_results', 'status'])

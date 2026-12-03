@@ -290,6 +290,112 @@ class DirectionValve(CatalogSerializerMixin,
         super().save(*args, **kwargs)
         self.sync_sku()
 
+    # ── Структура аксессуаров (по принципу «FK + детерминированный вывод») ──
+    # См. composite-selection.md 2026-12-03: порты и КВ-отверстия выводятся из
+    # FK модели, не из слотовых правил.
+
+    # Позиция порта (ISO): 1=P (питание), 2=A (рабочий), 3=R (выхлоп),
+    # 4=B (рабочий), 5=S (выхлоп). Роль: fitting (фитинг) / silencer (глушитель).
+    # TODO: подтвердить таблицу на доменных примерах (особенно 5/3 и namur-2).
+    PORT_LAYOUT = {
+        '3/2': {
+            'pipe':  [(1, 'fitting'), (2, 'fitting'), (3, 'silencer')],
+            'namur': [(1, 'fitting'), (3, 'silencer')],
+        },
+        '5/2': {
+            'pipe':  [(1, 'fitting'), (2, 'fitting'), (3, 'silencer'), (4, 'fitting'), (5, 'silencer')],
+            'namur': [(1, 'fitting'), (3, 'silencer'), (5, 'silencer')],
+        },
+        '5/3': {
+            'pipe':  [(1, 'fitting'), (2, 'fitting'), (3, 'silencer'), (4, 'fitting'), (5, 'silencer')],
+            'namur': [(1, 'fitting'), (3, 'silencer'), (5, 'silencer')],
+        },
+    }
+
+    # Совместимость по функции: 5/2 можно использовать как 3/2, заглушив лишние
+    # порты. Ключ (actual, target) → позиции портов под заглушку.
+    # TODO: подтвердить набор глушимых портов (5/3 не покрыт).
+    DOWNGRADE_PLUGS = {
+        ('5/2', '3/2'): [4, 5],
+    }
+
+    # Человекочитаемое назначение порта (для таблицы «куда и зачем» в сборке).
+    # TODO: уточнить формулировки на доменных примерах.
+    PORT_PURPOSE = {
+        1: 'питание (P)',
+        2: 'рабочий (A)',
+        3: 'выхлоп (R)',
+        4: 'рабочий (B)',
+        5: 'выхлоп (S)',
+    }
+
+    # Человекочитаемый лейбл роли аксессуара (для таблицы «что подключаем»).
+    ROLE_LABEL = {
+        'fitting': 'фитинг',
+        'silencer': 'глушитель',
+        'plug': 'заглушка',
+    }
+
+    @property
+    def _connection_kind(self):
+        """pipe | namur — грубая классификация монтажа."""
+        code = self.pneumatic_connection.code if self.pneumatic_connection else ''
+        return 'namur' if code and code.startswith('namur') else 'pipe'
+
+    def get_cable_gland_holes(self):
+        """Список отверстий под кабельные вводы (1:N из FK-структуры).
+
+        Возвращает: [{position, purpose, thread_id, thread_code, thread_name}]
+        Позиция — индекс непустого cg1..cg4 в CableGlandHolesSet.
+        """
+        holes = []
+        hs = self.cable_glands_holes
+        if hs is None:
+            return holes
+        for i in (1, 2, 3, 4):
+            ts = getattr(hs, f'cg{i}', None)
+            if ts is None:
+                continue
+            holes.append({
+                'position': i,
+                'purpose': f'отверстие {i} под кабельный ввод',
+                'thread_id': ts.id,
+                'thread_code': getattr(ts, 'code', '') or '',
+                'thread_name': str(ts),
+            })
+        return holes
+
+    def get_ports(self, target_function=None):
+        """Список портов, требующих аксессуар (фитинг/глушитель/заглушка).
+
+        Args:
+            target_function: требуемая функция приложения ('3/2'|'5/2'|'5/3').
+                Если не задана — используется собственная функция модели.
+                Если модель «старше» требуемой (5/2 под 3/2), лишние порты
+                помечаются role='plug'.
+
+        Возвращает: [{position, purpose, role, thread_id, thread_code, thread_name}]
+        role: fitting | silencer | plug. Топология — PORT_LAYOUT[function][connection].
+        """
+        actual = self.function.code if self.function else ''
+        target = target_function or actual
+        layout = self.PORT_LAYOUT.get(actual, {}).get(self._connection_kind, [])
+        plug_positions = set(self.DOWNGRADE_PLUGS.get((actual, target), []))
+        ts = self.pneumatic_connection_thread
+        ports = []
+        for pos, role in layout:
+            final_role = 'plug' if pos in plug_positions else role
+            ports.append({
+                'position': pos,
+                'purpose': f"порт {pos} ({self.PORT_PURPOSE.get(pos, '')})",
+                'role': final_role,
+                'role_label': self.ROLE_LABEL.get(final_role, final_role),
+                'thread_id': ts.id if ts else None,
+                'thread_code': getattr(ts, 'code', '') or '' if ts else '',
+                'thread_name': str(ts) if ts else '',
+            })
+        return ports
+
     # ── Взрывозащита: выбор опции серии (единый паттерн, см. exd-option.md) ──
     exd_through_model = 'solenoid_valves.DirectionValveExdOption'
 

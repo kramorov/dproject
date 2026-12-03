@@ -16,6 +16,37 @@ from django.db import models
 from django.utils.translation import gettext_lazy as _
 
 
+def _related_model_for_path(model_class, path: str):
+    """Возвращает финальную related-модель для пути поля (цепочки FK).
+
+    'model_line'          → DirectionalValveModelLine
+    'model_line__brand'   → Brands
+    'kv_min' (числовое)   → None
+    """
+    if not path:
+        return None
+    model = model_class
+    for part in path.split('__'):
+        candidates = [part]
+        if part.endswith('_id'):
+            candidates.append(part[:-3])
+        else:
+            candidates.append(part + '_id')
+        field = None
+        for candidate in candidates:
+            try:
+                f = model._meta.get_field(candidate)
+                if getattr(f, 'related_model', None):
+                    field = f
+                    break
+            except Exception:
+                continue
+        if field is None:
+            return None
+        model = field.related_model
+    return model
+
+
 class EquipmentTypeParameter(models.Model):
     """Параметр типа оборудования — единый источник правды."""
 
@@ -329,8 +360,49 @@ class EquipmentTypeParameter(models.Model):
 
             elif dst == 'field_values' or dst == 'unique_field_values':
                 field_name = cfg.get('field', self.field_path or self.param_name)
-                vals = model_class.objects.filter(is_active=True).values_list(field_name, flat=True).distinct()
-                return [{"id": v, "name": str(v)} for v in vals if v is not None][:500]
+                vals = list(
+                    model_class.objects.filter(is_active=True)
+                    .values_list(field_name, flat=True).distinct()
+                )
+                vals = [v for v in vals if v is not None]
+
+                # FK-опции: значения — это id связанных записей. Резолвим их
+                # в понятные названия (options_config.model или related_model
+                # по пути поля). Числовые поля (kv_min, temp) — как есть.
+                ref_model = _related_model_for_path(model_class, field_name)
+                ref = cfg.get('model')
+                if ref:
+                    from django.apps import apps
+                    try:
+                        ref_model = apps.get_model(*ref.split('.', 1))
+                    except Exception:
+                        pass
+
+                if ref_model is not None:
+                    objs = {o.id: o for o in ref_model.objects.filter(id__in=vals)}
+                    seen, opts = set(), []
+                    for v in vals:
+                        if v in seen:
+                            continue
+                        seen.add(v)
+                        o = objs.get(v)
+                        if o is not None:
+                            opts.append({
+                                "id": v,
+                                "name": str(o),
+                                "code": getattr(o, 'code', '') or '',
+                            })
+                    return opts[:500]
+
+                # Числовые/строковые значения — дедуплицируем вручную:
+                # .distinct() ломается при Meta.ordering модели.
+                seen, opts = set(), []
+                for v in vals:
+                    if v in seen:
+                        continue
+                    seen.add(v)
+                    opts.append({"id": v, "name": str(v)})
+                return opts[:500]
 
             elif dst == 'global_model':
                 model_ref = cfg.get('model', '')

@@ -36,6 +36,7 @@ const allItems = [
     { to:'/catalogs/solutions', label:'menu.catalogSolutions' },
   ]},
   { key:'configurator', label:'menu.configurators', children:[
+    { to:'/selector/complex', label:'menu.complexSelection' },
     { to:'/selector/pa', label:'menu.paTorqueSelector' },
     { to:'/configurator/pa', label:'menu.paConfigurator' },
     { to:'/admin/posi-constructor', label:'menu.posiConfigurator' },

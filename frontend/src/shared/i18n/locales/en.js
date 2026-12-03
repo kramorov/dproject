@@ -430,6 +430,7 @@ export default {
   'wizard.error': 'Error: ',
   'wizard.searchError': 'Search error: ',
 
+  'menu.complexSelection': 'Complex equipment selection',
   'menu.paTorqueSelector': 'Pneumatic actuator torque selection',
   'menu.paConfigurator': 'Pneumatic actuator configurator',
   'menu.posiConfigurator': 'Positioner configurator',

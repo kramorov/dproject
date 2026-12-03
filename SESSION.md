@@ -303,3 +303,83 @@
   требует разбора `valve_model_data_table`/`allowed_dn_table` и `valveTorqueLookup` (открытый вопрос).
 - `valve_variety` пока в модели (для каталога/крупного выбора) — чистка отдельно.
 - Незакоммичено: всё перечисленное выше.
+
+---
+
+# SESSION — 2026-12-03 (комплексный подбор оборудования)
+
+Канон данных — `db.sqlite3`. Задача: подбор составного equipment_type
+(основной вид + аксессуары) в конфигураторе. Логика зафиксирована в
+`composite-selection.md` (живой документ — решения и TODO там).
+
+## Сделано
+
+### Фронт (Vue)
+- Новый компонент `frontend/src/pages/ComplexSelectionPage.vue` — «Комплексный подбор
+  оборудования», маршрут `/selector/complex`.
+- Пункт меню «Конфигураторы» → «Комплексный подбор оборудования» (`TopMenu.vue`).
+- i18n `menu.complexSelection` (ru/en/cn).
+- Вход: селектор equipment_type → кит (корневой CompositionGroup) → walkthrough
+  (дерево «основной вид + компоненты», фильтры, подбор, выбор, каскад).
+- Компоненты активны сразу (убран гейт «родитель должен быть выбран»).
+- Панель «📊 Сборка»: прогресс «выбрано X из Y», при завершении — BOM
+  (`GET /configurator/assemblies/{id}/bom/`).
+
+### Бэкенд (Django)
+- `configurator/services/filter_engine.py`: переход на каталожный механизм.
+  - `get_filter_definitions_for_model()` — FilterDefinition из класса или wizard-реестра.
+  - `_build_filter_params()` — own + global (exd/temp → exd_id/work_temp_min/max) + cascade.
+  - `filter_by_requirements()` → `apply_filters_and_split()` (отбор как в каталоге).
+  - PA-путь (`_filter_pa_selector`) не тронут.
+- `configurator/api/views.py`: `FilterSchemaView` строит поля из `FilterDefinition`
+  (не EquipmentTypeParameter), исключает глобальные exd/climate/temp; `ComponentFilterView`
+  — убран старый guard по effective_requirements.
+- `configurator/models/equipment_type_parameter.py`: `get_options()` для
+  field_values/unique_field_values резолвит FK-id → названия + дедуп. НЕ мёртвый —
+  используется в ai_assistant (tree_processor, api/views).
+- `solenoid_valves/models/dv_model_line_item.py` (DirectionValve): структура аксессуаров.
+  - `get_cable_gland_holes()` — 1:N отверстия КВ из `CableGlandHolesSet.cg1..cg4`.
+  - `get_ports(target_function)` — порты с ролью fitting/silencer/plug.
+  - `PORT_LAYOUT`, `DOWNGRADE_PLUGS` (5/2→3/2 глушим 4,5), `PORT_PURPOSE`, `ROLE_LABEL`.
+  - Каждый порт/отверстие возвращает `purpose`, `role`, `role_label`, `thread_*`.
+- Тесты `configurator/tests/test_services.py`: 2 теста под новый контракт; 29 OK.
+
+### Документ
+- `composite-selection.md`: источник кандидатов (catalog/generator/catalog_or_generator
+  + фолбэк в конфигуратор), принцип «FK + детерминированный вывод», B1/B2,
+  target_function/plug, purpose/role_label. Супервизор отложен.
+
+## Изменённые файлы
+
+```
+M composite-selection.md
+M configurator/api/views.py
+M configurator/models/equipment_type_parameter.py
+M configurator/services/filter_engine.py
+M configurator/tests/test_services.py
+M db.sqlite3
+M frontend/src/components/header/TopMenu.vue
+M frontend/src/router/index.js
+M frontend/src/shared/i18n/locales/{cn,en,ru}.js
+M solenoid_valves/models/dv_model_line_item.py
+?? frontend/src/pages/ComplexSelectionPage.vue
+```
+
+## Что дальше (по приоритету)
+
+1. Подключить структуру к каскаду: после выбора распределителя разворачивать N требований
+   из `get_ports()` + `get_cable_gland_holes()` (фитинг/глушитель/заглушка/КВ), вместо
+   статичной раскладки CompositionGroup. Прецедент — `_apply_fitting_patterns` в
+   `configurator/services/cascade.py`.
+2. Супервизор стыкуемости (namur/thread/flange) — отложен до сборок.
+3. TODO: подтвердить `PORT_LAYOUT`/`PORT_PURPOSE`/`DOWNGRADE_PLUGS` на доменных примерах
+   (5/3, namur-2, формулировки портов).
+4. TODO: в описании сборки показывать «5/2 укомплектован до 3/2».
+5. Фронт: числовые фильтры (kv_min, temp) пока рендерятся как select — переиспользовать
+   каталожные фильтр-компоненты по `filter_type`.
+
+## Проверки
+
+- `cd frontend; npm run build` — собирается (chunk ComplexSelectionPage-*.js).
+- `python manage.py test configurator` — 29 OK.
+- `db.sqlite3` изменён безвредно (ContentType auto-create через get_for_model).

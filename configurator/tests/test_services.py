@@ -260,7 +260,10 @@ class FilterEngineTest(unittest.TestCase):
         self.assertGreater(result['total'], 0, "Should find at least some LSB models")
 
     def test_filter_empty_effective(self):
-        self.cr.effective_requirements = {}
+        # Новый контракт: подбор идёт по own/global/cascade, а не по
+        # effective_requirements. Пустые требования → пустой результат.
+        self.cr.own_requirements = {}
+        self.cr.cascade_params = None
         self.cr.save()
         result = filter_by_requirements(self.cr)
         self.assertEqual(result['total'], 0)
@@ -305,9 +308,8 @@ class FilterEngineTest(unittest.TestCase):
         self.cr.save()
         resolve_effective_requirements(self.cr)
         result = filter_by_requirements(self.cr)
-        if result['relaxed']:
-            self.assertGreater(result['total'], 0)
-            self.assertIn('relaxation_detail', result)
+        # Каталожный механизм релаксацию не делает — жёсткий фильтр.
+        self.assertFalse(result['relaxed'])
 
 
 # ═══════════════════════════════════════════════════════════════════

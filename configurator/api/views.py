@@ -36,7 +36,11 @@ from configurator.services.resolver import (
     resolve_effective_requirements,
     resolve_all_components,
 )
-from configurator.services.filter_engine import filter_by_requirements, select_product
+from configurator.services.filter_engine import (
+    filter_by_requirements,
+    select_product,
+    get_filter_definitions_for_model,
+)
 from configurator.services.cascade import cascade_after_select
 from assemblies.services import fork_assembly, fixate
 from configurator.api.serializers import (
@@ -256,13 +260,6 @@ class ComponentFilterView(APIView):
 
     def post(self, request, pk):
         cr = get_object_or_404(ComponentRequirement, pk=pk)
-
-        if not cr.effective_requirements:
-            return Response(
-                {'error': 'No effective_requirements. Fill own_requirements first.'},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-
         result = filter_by_requirements(cr)
         return Response(result)
 
@@ -337,28 +334,26 @@ class FilterSchemaView(APIView):
                 'fields': pa_fields,
             })
 
-        # ── EquipmentTypeParameter из БД ──
-        from configurator.models import EquipmentTypeParameter as ETP
+        # ── Каталожный FilterDefinition — единый источник правды ──
+        filter_defs = get_filter_definitions_for_model(model_class)
 
-        params = ETP.objects.filter(
-            equipment_type=et,
-            is_active=True,
-        ).select_related('parameter_rule').order_by('sorting_order', 'param_name')
-
-        if not params.exists():
-            return Response({'fields': [], 'defaults': {}})
+        # Параметры, задаваемые глобально (Exd/климат) — не дублируем их
+        # в форме отдельного компонента.
+        global_only = {'exd_id', 'climate', 'work_temp_min', 'work_temp_max'}
 
         fields = []
-        for p in params:
-            options = p.get_options()
+        for fd in filter_defs:
+            if fd.param_name in global_only:
+                continue
+            try:
+                options = fd.get_options(model_class)
+            except Exception:
+                options = []
             fields.append({
-                'param_name': p.param_name,
-                'model_field': p.field_path or p.param_name,
-                'label': p.label or p.param_name,
-                'filter_type': p.filter_type or p.field_type or 'choice',
-                'data_source_type': p.data_source_type,
-                'parameter_rule_code': p.parameter_rule.code if p.parameter_rule else None,
-                'is_required': p.is_required,
+                'param_name': fd.param_name,
+                'label': fd.label,
+                'filter_type': fd.filter_type.value,
+                'data_source_type': fd.data_source_type.value,
                 'options': options,
             })
 

@@ -430,6 +430,7 @@ export default {
   'wizard.error': '错误：',
   'wizard.searchError': '搜索错误：',
 
+  'menu.complexSelection': '综合设备选型',
   'menu.paTorqueSelector': '按扭矩选气动执行器',
   'menu.paConfigurator': '气动执行器配置器',
   'menu.posiConfigurator': '定位器配置器',
