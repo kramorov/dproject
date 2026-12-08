@@ -4,6 +4,7 @@ from django import forms
 from django.utils.translation import gettext_lazy as _
 
 from core.models.mixins import AdminStructuredDataMixinCopyMixin
+from core.models.mixins import AdminCopyMixin
 from solenoid_valves.models import DirectionValve
 
 
@@ -71,10 +72,10 @@ class DirectionValveForm(forms.ModelForm):
 
 
 @admin.register(DirectionValve)
-class DirectionValveAdmin(AdminStructuredDataMixinCopyMixin, admin.ModelAdmin):
+class DirectionValveAdmin(AdminStructuredDataMixinCopyMixin, AdminCopyMixin, admin.ModelAdmin):
     """Админка для распределительного клапана (конкретный артикул)"""
     form = DirectionValveForm
-
+    actions = ['copy_selected_objects']
     list_display = ['id',
         'code', 'image_gallery', 'exd_option', 'pneumatic_connection', 'model_line', 'function',
         'power_supply', 'work_temp_min', 'ip',
@@ -96,11 +97,11 @@ class DirectionValveAdmin(AdminStructuredDataMixinCopyMixin, admin.ModelAdmin):
 
     fieldsets = (
         (_('Основная информация'), {
-            'fields': ('code', 'model_line')
+            'fields': ('code', 'model_line','equipment_type')
         }),
         (_('Производитель и бренд'), {
             'fields': (('name', 'description'), ('producer', 'brand')),
-            'classes': ('collapse',)
+
         }),
         (_('Функциональные характеристики'), {
             'fields': (
