@@ -5,6 +5,7 @@ from .fitting_pattern import FittingPattern, FittingPatternItem
 from .equipment_type_parameter import EquipmentTypeParameter
 from .model_field_snapshot import ModelFieldSnapshot
 from .parameter_catalog import ParameterCatalog
+from .accessory_slot import AccessorySlot
 
 __all__ = [
     "DerivationRule",
@@ -15,4 +16,5 @@ __all__ = [
     "EquipmentTypeParameter",
     "ModelFieldSnapshot",
     "ParameterCatalog",
+    "AccessorySlot",
 ]

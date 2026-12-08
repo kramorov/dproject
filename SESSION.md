@@ -383,3 +383,71 @@ M solenoid_valves/models/dv_model_line_item.py
 - `cd frontend; npm run build` — собирается (chunk ComplexSelectionPage-*.js).
 - `python manage.py test configurator` — 29 OK.
 - `db.sqlite3` изменён безвредно (ContentType auto-create через get_for_model).
+
+---
+
+# SESSION — 2026-12-07 (комплексный подбор: структура аксессуаров и walkthrough)
+
+Канон данных — `db.sqlite3`. Логика и решения — в `composite-selection.md`
+(раздел 2026-12-07). Фронт — `/selector/complex` (`ComplexSelectionPage.vue`).
+
+## Сделано
+
+### Модель/конфиг
+- `configurator/models/accessory_slot.py` (`AccessorySlot`) + миграция `0016`:
+  маппинг «роль → тип оборудования» + опциональность (`source_type`, `role`,
+  `equipment_type`, `group_type`). Заменил хардкод `ROLE_EQUIPMENT_TYPE`.
+- Seed `seed_accessory_slots`: для directional-valve `fitting → fitting-thread-pipe`,
+  `silencer → fitting-silencer`, `plug → fitting-plug`, `cable_gland → cable-gland`,
+  все `optional`. Команда идемпотентна.
+- `assemblies/models/component.py` + миграция `0003`: поле `accessory_meta` (JSON) —
+  метаданные слота/порта (`kind/slot_code/role/group_type/purpose/thread_*`).
+
+### Каскад (backend)
+- `configurator/services/cascade.py`: `_apply_accessory_structure` строит дерево
+  «тип-слот → конкретные порты/отверстия»:
+  - слот — `accessory_meta.kind='slot'` (галочка «нужно/не нужно»);
+  - порт/отверстие — `kind='port'|'cable_gland'`, дети слота;
+  - статичные слоты производных типов из CompositionGroup заменяются, а не дополняются.
+- Резьба порта/отверстия — производная от модели распределителя → кладётся в
+  `cascade_params.thread_id` (не `own_requirements`).
+
+### API
+- `configurator/api/serializers.py`: `ComponentRequirementSerializer` отдаёт
+  `group_type` (из accessory_meta → composition_group_node.group_type → 'optional').
+- `configurator/api/views.py`: `PATCH .../requirements/ {included}` маппит статус
+  (`included=False → skipped`, `True → pending/requirements_filled`).
+
+### Фронт `/selector/complex`
+- Вкладки по компонентам (слоты исключены из вкладок — они группы).
+- Галочка «нужно/не нужно» на слоте/фиксированном узле (для required зафиксирована),
+  у конкретных портов — нет своей галочки.
+- Производные поля (`cascade_params`) рендерятся read-only с бейджем «из модели»
+  (напр. резьба `G 1/4"`), редактируются только `own_requirements`.
+- Клик по слоту показывает «Это группа компонентов…», а не фильтры.
+
+### Тесты/документация
+- `configurator/tests/test_services.py`: 33/33 OK (слот→компонент, замена статичных
+  слотов, резьба в cascade_params, идемпотентность).
+- `composite-selection.md`: дописан раздел 2026-12-07 (AccessorySlot, слот→компонент,
+  резьба как производная).
+
+## Проверки
+- `manage.py check` — чисто; `makemigrations --check --dry-run` — нет изменений.
+- `python configurator/tests/runtests.py` — 33 OK.
+- `cd frontend; npm run build` — собирается.
+- Смоук дерева (rollback): распределитель → mk(static) + слоты(фитинг/глушитель) → порты.
+
+## Что дальше
+
+1. Правила/шаблоны — одним механизмом `condition + assignments`, источники значений
+   ТОЛЬКО из БД (FK / функция / маппинг), без literal. Расширить DerivationRule:
+   источник из global/own + полноценный condition (грамматика `when`).
+   Пример: `global.ex_proof → fitting.body_material=нерж`, `tube_d = f(flow)` или маппинг.
+2. LLM-extract унифицировать на `param_name` каталога + автовыбор
+   (1 кандидат → select; N → скоринг+порог; 0 → релаксация/вопрос).
+3. Супервизор стыкуемости (namur/thread/flange) — отложен до сборок.
+4. Фронт: числовые фильтры (`kv_min`, temp) пока select — переиспользовать каталожные
+   компоненты по `filter_type`.
+5. Косметика: на слоте можно показать сводную резьбу, если она одна для всех портов.
+

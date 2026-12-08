@@ -10,6 +10,7 @@ from configurator.models import (
     EquipmentTypeParameter,
     ModelFieldSnapshot,
     ParameterCatalog,
+    AccessorySlot,
 )
 
 
@@ -274,3 +275,25 @@ class ParameterCatalogAdmin(admin.ModelAdmin):
     list_filter = ("namespace", "is_active")
     search_fields = ("code", "name", "namespace")
     list_editable = ("name", "namespace", "is_active")
+
+
+# ── AccessorySlot ──
+
+@admin.register(AccessorySlot)
+class AccessorySlotAdmin(admin.ModelAdmin):
+    list_display = ("code", "source_type", "role", "equipment_type", "group_type", "sorting_order", "is_active")
+    list_filter = ("group_type", "is_active", "source_type")
+    search_fields = ("code", "role", "source_type__code", "equipment_type__code")
+    list_editable = ("group_type", "sorting_order", "is_active")
+    autocomplete_fields = ("source_type", "equipment_type")
+    fieldsets = (
+        (None, {
+            "fields": ("code", "source_type", "role", "equipment_type"),
+        }),
+        ("Опциональность", {
+            "fields": ("group_type",),
+        }),
+        ("Статус", {
+            "fields": ("sorting_order", "is_active"),
+        }),
+    )

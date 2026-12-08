@@ -246,7 +246,14 @@ class ComponentRequirementsView(APIView):
         # Пересчитываем effective_requirements
         resolve_effective_requirements(cr)
 
-        if cr.own_requirements:
+        # included=False → status=skipped; included=True → вернуть в работу
+        if 'included' in request.data:
+            if cr.included:
+                cr.status = 'requirements_filled' if cr.own_requirements else 'pending'
+            else:
+                cr.status = 'skipped'
+            cr.save(update_fields=['status'])
+        elif cr.own_requirements:
             cr.status = 'requirements_filled'
             cr.save(update_fields=['status'])
 

@@ -27,6 +27,7 @@ from assemblies.models import ComponentRequirement
 from configurator.models import (
     DerivationRule,
     FittingPattern,
+    AccessorySlot,
 )
 from configurator.services.registry import get_product_model_class
 from configurator.services.resolver import resolve_effective_requirements
@@ -96,6 +97,7 @@ def cascade_after_select(component: ComponentRequirement) -> dict:
     result = {
         'derived_params': {},
         'fittings_created': 0,
+        'accessories_created': 0,
     }
 
     if not component.selected_sku_id or not component.equipment_type:
@@ -112,6 +114,9 @@ def cascade_after_select(component: ComponentRequirement) -> dict:
 
     if patterns:
         result['fittings_created'] = _apply_fitting_patterns(component, patterns)
+
+    # ── 3. Accessory structure (get_ports / get_cable_gland_holes) ──
+    result['accessories_created'] = _apply_accessory_structure(component)
 
     return result
 
@@ -219,6 +224,204 @@ def _resolve_fitting_config(config: dict, component: ComponentRequirement) -> di
             resolved[key] = value
 
     return resolved
+
+
+# ── Accessory structure (composite-selection.md п.1) ──
+
+def _apply_accessory_structure(component: ComponentRequirement) -> int:
+    """
+    Разворачивает аксессуары из структуры выбранной модели в дерево
+    «тип-слот → конкретные компоненты».
+
+    - Тип-слот: CR с equipment_type аксессуара и accessory_meta.kind='slot'
+      (галочка «нужно/не нужно» на слоте).
+    - Конкретные компоненты: дети слота (порты/отверстия).
+
+    Маппинг роль → тип оборудования и опциональность — из AccessorySlot.
+    Возвращает число созданных конкретных компонентов (не слотов).
+    """
+    obj = _get_selected_product(component)
+    if obj is None:
+        return 0
+
+    get_ports_fn = getattr(obj, 'get_ports', None)
+    get_holes_fn = getattr(obj, 'get_cable_gland_holes', None)
+    if not callable(get_ports_fn) and not callable(get_holes_fn):
+        return 0
+
+    slots = list(
+        AccessorySlot.objects.filter(
+            source_type=component.equipment_type,
+            is_active=True,
+        ).select_related('equipment_type')
+    )
+    if not slots:
+        return 0
+
+    slot_by_role = {s.role: s for s in slots}
+    derived_type_ids = [s.equipment_type_id for s in slots]
+
+    target_function = _resolve_target_function(component, obj)
+    try:
+        ports_list = get_ports_fn(target_function) if callable(get_ports_fn) else []
+    except Exception:
+        ports_list = []
+    try:
+        holes_list = get_holes_fn() if callable(get_holes_fn) else []
+    except Exception:
+        holes_list = []
+
+    # role -> [{'thread_id': ..., 'meta': {...}}]
+    grouped: dict[str, list] = {}
+    for p in ports_list:
+        role = p.get('role') or 'fitting'
+        grouped.setdefault(role, []).append({
+            'thread_id': p.get('thread_id'),
+            'meta': {
+                'kind': 'port',
+                'role': role,
+                'position': p.get('position'),
+                'purpose': p.get('purpose'),
+                'role_label': p.get('role_label'),
+                'thread_code': p.get('thread_code'),
+                'thread_name': p.get('thread_name'),
+            },
+        })
+    for h in holes_list:
+        grouped.setdefault('cable_gland', []).append({
+            'thread_id': h.get('thread_id'),
+            'meta': {
+                'kind': 'cable_gland',
+                'role': 'cable_gland',
+                'position': h.get('position'),
+                'purpose': h.get('purpose'),
+                'thread_code': h.get('thread_code'),
+                'thread_name': h.get('thread_name'),
+            },
+        })
+
+    # Замена, а не дополнение: убираем прежние динамические аксессуары и
+    # статичные CR производных типов. Если модель ничего не отдала —
+    # статичные слоты тоже исчезают (состав модели авторитетен).
+    component.children.filter(
+        models.Q(accessory_meta__isnull=False)
+        | models.Q(
+            composition_group_node__isnull=False,
+            equipment_type_id__in=derived_type_ids,
+        )
+    ).delete()
+
+    assembly = component.assembly
+    max_order = assembly.components.aggregate(
+        max_order=models.Max('order')
+    )['max_order'] or 0
+
+    created = 0
+    slots_created = 0
+    for role, instances in grouped.items():
+        slot = slot_by_role.get(role)
+        if slot is None or not instances:
+            continue
+
+        # Тип-слот (галочка «нужно/не нужно» на нём)
+        max_order += 1
+        slot_cr = ComponentRequirement.objects.create(
+            assembly=assembly,
+            equipment_type=slot.equipment_type,
+            composition_group_node=None,
+            parent=component,
+            path=f"{component.path}/S{max_order}",
+            level=component.level + 1,
+            order=max_order,
+            status='pending',
+            included=True,
+            accessory_meta={
+                'kind': 'slot',
+                'slot_code': slot.code,
+                'role': role,
+                'group_type': slot.group_type,
+            },
+        )
+        slots_created += 1
+
+        # Конкретные компоненты — дети слота
+        for inst in instances:
+            max_order += 1
+            # Резьба — производная от модели распределителя → cascade_params
+            # (не own_requirements): фронт только отображает её, не редактирует.
+            cascade = {}
+            if inst['thread_id'] is not None:
+                cascade['thread_id'] = inst['thread_id']
+            meta = dict(inst['meta'])
+            meta['slot_code'] = slot.code
+            meta['group_type'] = slot.group_type
+            ComponentRequirement.objects.create(
+                assembly=assembly,
+                equipment_type=slot.equipment_type,
+                composition_group_node=None,
+                parent=slot_cr,
+                path=f"{slot_cr.path}/I{max_order}",
+                level=slot_cr.level + 1,
+                order=max_order,
+                status='pending',
+                own_requirements={},
+                cascade_params=cascade,
+                accessory_meta=meta,
+            )
+            created += 1
+
+    if created:
+        logger.info(
+            "Accessory structure: CR #%d → %d slots, %d accessory CRs",
+            component.id, slots_created, created,
+        )
+    return created
+
+
+def _get_selected_product(component: ComponentRequirement):
+    """Модель-инстанс выбранного продукта (по SKU или selected_product_specs)."""
+    product_id = _sku_product_id(component.selected_sku)
+    if product_id is None:
+        specs = component.selected_product_specs or {}
+        product_id = specs.get('id')
+    if product_id is None or not component.equipment_type:
+        return None
+
+    try:
+        model_class = get_product_model_class(component.equipment_type)
+    except KeyError:
+        return None
+    try:
+        return model_class.objects.filter(id=product_id).first()
+    except Exception:
+        return None
+
+
+def _resolve_target_function(component: ComponentRequirement, obj) -> Optional[str]:
+    """
+    Целевая функция для get_ports (код '3/2'|'5/2'|'5/3').
+
+    Требование хранится как function_id (FilterDefinition), а get_ports
+    принимает код. Резолвим через тот же FK `function`, что у модели — без
+    жёсткой привязки к DirectionValve.
+    """
+    req_id = (component.own_requirements or {}).get('function_id')
+    if req_id is None:
+        eff = component.effective_requirements or {}
+        req_id = eff.get('function_id') or eff.get('function')
+
+    own = getattr(obj, 'function', None)
+    own_code = getattr(own, 'code', None) if own is not None else None
+
+    if req_id is None or own is None:
+        return own_code
+
+    try:
+        row = type(own).objects.filter(id=req_id).first()
+        code = getattr(row, 'code', None) if row is not None else None
+        return code or own_code
+    except Exception:
+        return own_code
 
 
 # ── Helpers ──

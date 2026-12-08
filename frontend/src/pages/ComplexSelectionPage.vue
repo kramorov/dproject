@@ -51,11 +51,11 @@
               }"
               :style="{ paddingLeft: (node.level * 14) + 'px' }"
               @click="selectComponent(node)">
-            <input type="checkbox"
-                   :checked="node.status !== 'skipped'"
-                   :disabled="isNodeDisabled(node)"
+            <input v-if="!isInstance(node)" type="checkbox"
+                   :checked="node.included !== false"
+                   :disabled="isNodeDisabled(node) || isRequired(node)"
                    @click.stop
-                   @change="toggleComponent(node, $event)" />
+                   @change="toggleIncluded(node, $event)" />
             <span class="status-dot" :class="node.status"></span>
             <span class="node-label">{{ nodeLabel(node) }}</span>
             <span v-if="isSelected(node)" class="selected-badge">✓</span>
@@ -104,6 +104,16 @@
           </div>
         </section>
 
+        <div class="component-tabs" v-if="selectionNodes.length">
+          <button v-for="node in selectionNodes" :key="node.id"
+                  class="component-tab"
+                  :class="{ active: selectedComponentId === node.id, skipped: node.status === 'skipped' }"
+                  @click="selectComponent(node)">
+            <span class="status-dot" :class="node.status"></span>
+            <span>{{ nodeLabel(node) }}</span>
+          </button>
+        </div>
+
         <section class="section" v-if="selectedComponent && selectedComponent.status !== 'skipped'">
           <h2>
             📋 {{ nodeLabel(selectedComponent) }}
@@ -111,8 +121,20 @@
             <span class="badge badge-filtered" v-if="selectedComponent.status === 'filtered'">кандидаты</span>
           </h2>
 
-          <div v-if="!selectedComponent.equipment_type_code" class="hint">
-            Это группа без оборудования. Выберите дочерний компонент.
+          <div class="include-row" v-if="selectedComponent.equipment_type_code && !isInstance(selectedComponent)">
+            <label>
+              <input type="checkbox"
+                     :checked="selectedComponent.included !== false"
+                     :disabled="isRequired(selectedComponent)"
+                     @change="toggleIncluded(selectedComponent, $event)" />
+              Нужно в сборке
+            </label>
+            <span class="badge" v-if="isRequired(selectedComponent)">обязательный</span>
+            <span class="badge badge-optional" v-else-if="selectedComponent.group_type === 'optional'">опциональный</span>
+          </div>
+
+          <div v-if="!selectedComponent.equipment_type_code || isSlot(selectedComponent)" class="hint">
+            Это группа компонентов. Отметьте «Нужно в сборке» и подберите вложенные позиции.
           </div>
 
           <div v-else>
@@ -121,7 +143,11 @@
               <div class="grid-3">
                 <div class="field" v-for="field in filterSchema.fields" :key="field.param_name">
                   <label>{{ field.label }}</label>
-                  <select v-if="field.options && field.options.length"
+                  <div v-if="isDerived(field)" class="derived-field">
+                    <span class="derived-value">{{ derivedValue(field) }}</span>
+                    <span class="derived-badge">из модели</span>
+                  </div>
+                  <select v-else-if="field.options && field.options.length"
                           v-model="ownReqs[field.param_name]"
                           @change="saveOwnReqs">
                     <option :value="null">— Не указано —</option>
@@ -171,7 +197,10 @@
         </section>
 
         <section class="section hint" v-else>
-          Выберите компонент в дереве слева.
+          <span v-if="selectedComponent && selectedComponent.status === 'skipped'">
+            Компонент пропущен. Отметьте «Нужно в сборке», чтобы подобрать.
+          </span>
+          <span v-else>Выберите компонент во вкладке выше.</span>
         </section>
       </main>
     </div>
@@ -195,6 +224,7 @@ export default {
       selectedComponentId: null,
       globalReqs: { temp_min: null, temp_max: null, exd: null, pressure: 6 },
       ownReqs: {},
+      cascadeReqs: {},
       filterSchema: null,
       filterResults: null,
       loadingSchema: false,
@@ -226,7 +256,7 @@ export default {
       return this.flatTree.find(n => n.id === this.selectedComponentId) || null
     },
     selectionNodes() {
-      return this.flatTree.filter(n => !!n.equipment_type_code)
+      return this.flatTree.filter(n => !!n.equipment_type_code && !this.isSlot(n))
     },
     selectionTotal() {
       return this.selectionNodes.length
@@ -313,6 +343,7 @@ export default {
       this.assembly = null
       this.selectedComponentId = null
       this.ownReqs = {}
+      this.cascadeReqs = {}
       this.filterSchema = null
       this.filterResults = null
       this.error = ''
@@ -320,9 +351,12 @@ export default {
     },
 
     nodeLabel(node) {
-      if (node.equipment_type_name) return node.equipment_type_name
-      if (node.label) return node.label
-      return 'Группа'
+      let label = node.equipment_type_name || node.label || 'Группа'
+      const meta = node.accessory_meta
+      if (meta && meta.purpose) {
+        label = `${label} — ${meta.purpose}`
+      }
+      return label
     },
 
     selectedProductId(node) {
@@ -393,23 +427,55 @@ export default {
     selectComponent(node) {
       this.selectedComponentId = node.id
       this.ownReqs = { ...(node.own_requirements || {}) }
+      this.cascadeReqs = { ...(node.cascade_params || {}) }
       this.filterResults = node.filter_results || null
       this.filterSchema = null
-      if (node.equipment_type && node.status !== 'skipped') {
+      if (node.equipment_type && node.status !== 'skipped' && !this.isSlot(node)) {
         this._loadFilterSchema(node.equipment_type)
       }
     },
 
-    async toggleComponent(node, event) {
-      const newStatus = event.target.checked ? 'pending' : 'skipped'
+    async toggleIncluded(node, event) {
+      const included = event.target.checked
       try {
-        await api.patch(`/configurator/components/${node.id}/requirements/`, { status: newStatus })
-        node.status = newStatus
-        if (newStatus === 'skipped') {
+        const { data } = await api.patch(`/configurator/components/${node.id}/requirements/`, { included })
+        this._updateNode(this.assembly.components, {
+          id: node.id,
+          included: data.included,
+          status: data.status,
+          group_type: data.group_type,
+        })
+        if (!included && this.selectedComponentId === node.id) {
           this.filterResults = null
           this.filterSchema = null
         }
-      } catch (e) { console.warn('Toggle failed', e) }
+      } catch (e) { console.warn('Toggle included failed', e) }
+    },
+
+    isRequired(node) {
+      return node.group_type === 'required'
+    },
+
+    isSlot(node) {
+      return !!(node.accessory_meta && node.accessory_meta.kind === 'slot')
+    },
+
+    isInstance(node) {
+      return !!(node.accessory_meta && (node.accessory_meta.kind === 'port' || node.accessory_meta.kind === 'cable_gland'))
+    },
+
+    isDerived(field) {
+      const k = field.param_name
+      const hasCascade = this.cascadeReqs[k] !== undefined && this.cascadeReqs[k] !== null && this.cascadeReqs[k] !== ''
+      const hasOwn = this.ownReqs[k] !== undefined && this.ownReqs[k] !== null && this.ownReqs[k] !== ''
+      return hasCascade && !hasOwn
+    },
+
+    derivedValue(field) {
+      const v = this.cascadeReqs[field.param_name]
+      if (v === undefined || v === null || v === '') return '—'
+      const opt = (field.options || []).find(o => o.id === v)
+      return opt ? opt.name : String(v)
     },
 
     async _loadFilterSchema(etId) {
@@ -528,6 +594,21 @@ h3 { margin: 0 0 8px; font-size: 1rem; }
 .selected-badge { color: #5cb85c; font-weight: bold; margin-left: auto; }
 .badge { font-size: 0.7rem; padding: 1px 6px; border-radius: 8px; background: #5cb85c; color: #fff; }
 .badge-filtered { background: #5bc0de; }
+.badge-optional { background: #f0ad4e; }
+
+.component-tabs { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 12px; }
+.component-tab {
+  display: inline-flex; align-items: center; gap: 5px;
+  padding: 6px 10px; border: 1px solid #d0d0d0; border-radius: 6px;
+  background: #fff; cursor: pointer; font-size: 0.8rem;
+}
+.component-tab:hover { border-color: #2563eb; }
+.component-tab.active { border-color: #2563eb; background: #eef2ff; font-weight: 600; }
+.component-tab.skipped { opacity: 0.5; }
+
+.include-row { display: flex; align-items: center; gap: 10px; margin: 8px 0 4px; font-size: 0.85rem; }
+.include-row label { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
+.include-row input[type=checkbox] { margin: 0; }
 
 .section { background: #fafafa; border: 1px solid #e0e0e0; border-radius: 8px; padding: 12px; margin-bottom: 12px; }
 .global-grid { display: grid; grid-template-columns: 1fr 1fr auto; gap: 16px; align-items: start; }
@@ -536,6 +617,9 @@ h3 { margin: 0 0 8px; font-size: 1rem; }
 .field { display: flex; flex-direction: column; }
 .field label { font-size: 0.75rem; color: #666; margin-bottom: 3px; }
 .field select, .field input { padding: 6px 8px; border: 1px solid #ccc; border-radius: 4px; font-size: 0.85rem; }
+.derived-field { display: flex; align-items: center; gap: 6px; min-height: 30px; }
+.derived-value { font-size: 0.85rem; font-weight: 500; }
+.derived-badge { font-size: 0.7rem; padding: 1px 6px; border-radius: 8px; background: #e8e8e8; color: #666; }
 
 .actions { margin: 12px 0; display: flex; gap: 8px; }
 .btn-primary { padding: 8px 20px; background: #2563eb; color: #fff; border: none; border-radius: 5px; cursor: pointer; font-size: 0.9rem; }

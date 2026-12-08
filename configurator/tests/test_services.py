@@ -353,7 +353,9 @@ class CascadeTest(unittest.TestCase):
             path='1', level=1, order=1,
         )
         result = cascade_after_select(cr)
-        self.assertEqual(result, {'derived_params': {}, 'fittings_created': 0})
+        self.assertEqual(result, {
+            'derived_params': {}, 'fittings_created': 0, 'accessories_created': 0,
+        })
 
     def test_no_rules_returns_empty(self):
         cr = ComponentRequirement.objects.create(
@@ -432,3 +434,147 @@ class CascadeTest(unittest.TestCase):
         cascade_after_select(parent)
         child.refresh_from_db()
         self.assertEqual(child.cascade_params.get('thread_size'), '1/4')
+
+    # ── Accessory structure (composite-selection.md п.1) ──
+
+    def _make_dv_parent(self, dv):
+        dv_et = EquipmentType.objects.get(code='directional-valve')
+        return ComponentRequirement.objects.create(
+            assembly=self.assembly, equipment_type=dv_et,
+            path='20', level=1, order=20,
+        )
+
+    def _instances_under(self, parent):
+        """Конкретные аксессуары (порты/отверстия), вложенные в слоты parent."""
+        slots = parent.children.filter(accessory_meta__kind='slot')
+        return ComponentRequirement.objects.filter(
+            parent__in=slots,
+            accessory_meta__kind__in=['port', 'cable_gland'],
+        )
+
+    def test_accessory_structure_from_ports(self):
+        from solenoid_valves.models import DirectionValve
+        dv = DirectionValve.objects.filter(
+            is_active=True, function__isnull=False,
+        ).first()
+        if not dv:
+            self.skipTest("No DirectionValve with function in DB")
+
+        parent = self._make_dv_parent(dv)
+        specs = select_product(parent, dv.id)
+        self.assertTrue(specs, "select_product should return specs for DirectionValve")
+
+        result = cascade_after_select(parent)
+        self.assertGreater(result['accessories_created'], 0)
+
+        slots = parent.children.filter(accessory_meta__kind='slot')
+        instances = self._instances_under(parent)
+        self.assertEqual(instances.count(), result['accessories_created'])
+        self.assertGreater(slots.count(), 0)
+
+        codes = {c.equipment_type.code for c in instances}
+        self.assertTrue(
+            codes.issubset({
+                'fitting-thread-pipe', 'fitting-silencer',
+                'fitting-plug', 'cable-gland',
+            }),
+            f"Unexpected accessory codes: {codes}",
+        )
+        for c in instances:
+            self.assertIn('thread_id', (c.cascade_params or {}))
+            self.assertTrue(c.accessory_meta.get('purpose'))
+        for s in slots:
+            self.assertEqual(s.accessory_meta.get('kind'), 'slot')
+            self.assertIn(s.accessory_meta.get('group_type'), ['required', 'optional'])
+
+    def test_accessory_structure_idempotent(self):
+        from solenoid_valves.models import DirectionValve
+        dv = DirectionValve.objects.filter(
+            is_active=True, function__isnull=False,
+        ).first()
+        if not dv:
+            self.skipTest("No DirectionValve with function in DB")
+
+        parent = self._make_dv_parent(dv)
+        select_product(parent, dv.id)
+        first = cascade_after_select(parent)
+        second = cascade_after_select(parent)
+        self.assertEqual(first['accessories_created'], second['accessories_created'])
+        self.assertEqual(
+            self._instances_under(parent).count(),
+            first['accessories_created'],
+        )
+
+    def test_accessory_structure_cable_glands(self):
+        from solenoid_valves.models import DirectionValve
+        dv = DirectionValve.objects.filter(
+            is_active=True, function__isnull=False, cable_glands_holes__isnull=False,
+        ).first()
+        if not dv:
+            self.skipTest("No DirectionValve with cable gland holes in DB")
+
+        parent = self._make_dv_parent(dv)
+        select_product(parent, dv.id)
+        result = cascade_after_select(parent)
+        instances = self._instances_under(parent)
+        kinds = {c.accessory_meta.get('kind') for c in instances}
+        self.assertIn('cable_gland', kinds, f"kinds={kinds}, result={result}")
+
+    def test_accessory_structure_replaces_static_slots(self):
+        from solenoid_valves.models import DirectionValve
+        from ai_assistant.models import CompositionGroup
+        dv = DirectionValve.objects.filter(
+            is_active=True, function__isnull=False,
+        ).first()
+        if not dv:
+            self.skipTest("No DirectionValve with function in DB")
+        cg = CompositionGroup.objects.filter(
+            code='directional-valve-cable-glands', is_active=True,
+        ).first()
+        if not cg:
+            self.skipTest("No directional-valve-cable-glands CompositionGroup in DB")
+
+        a = AssemblyRequirements.objects.create(composition_group=cg, status='draft')
+        try:
+            expand_composition_group(a)
+            dv_cr = a.components.filter(equipment_type__code='directional-valve').first()
+            self.assertIsNotNone(dv_cr)
+
+            # статичные слоты есть до выбора
+            self.assertTrue(dv_cr.children.filter(
+                composition_group_node__isnull=False, equipment_type__code='fitting-thread-pipe',
+            ).exists())
+            self.assertTrue(dv_cr.children.filter(
+                composition_group_node__isnull=False, equipment_type__code='cable-gland',
+            ).exists())
+            self.assertTrue(dv_cr.children.filter(
+                composition_group_node__isnull=False, equipment_type__code='mk-directional-valve-pa',
+            ).exists())
+
+            select_product(dv_cr, dv.id)
+            result = cascade_after_select(dv_cr)
+
+            # производные статичные слоты заменены динамическими слотами
+            self.assertFalse(dv_cr.children.filter(
+                composition_group_node__isnull=False, equipment_type__code='fitting-thread-pipe',
+            ).exists())
+            self.assertFalse(dv_cr.children.filter(
+                composition_group_node__isnull=False, equipment_type__code='cable-gland',
+            ).exists())
+            # фиксированный mk остаётся статичным
+            self.assertTrue(dv_cr.children.filter(
+                composition_group_node__isnull=False, equipment_type__code='mk-directional-valve-pa',
+            ).exists())
+
+            # конкретные аксессуары вложены в слоты, а не напрямую в распределитель
+            self.assertFalse(dv_cr.children.filter(
+                accessory_meta__kind__in=['port', 'cable_gland'],
+            ).exists())
+            self.assertGreater(result['accessories_created'], 0)
+            self.assertGreater(dv_cr.children.filter(accessory_meta__kind='slot').count(), 0)
+            self.assertEqual(
+                self._instances_under(dv_cr).count(),
+                result['accessories_created'],
+            )
+        finally:
+            a.delete()

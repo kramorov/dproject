@@ -16,6 +16,7 @@ class ComponentRequirementSerializer(serializers.ModelSerializer):
 
     equipment_type_code = serializers.SerializerMethodField()
     equipment_type_name = serializers.SerializerMethodField()
+    group_type = serializers.SerializerMethodField()
     children = serializers.SerializerMethodField()
 
     class Meta:
@@ -25,6 +26,7 @@ class ComponentRequirementSerializer(serializers.ModelSerializer):
             'equipment_type',
             'equipment_type_code',
             'equipment_type_name',
+            'group_type',
             'parent',
             'path',
             'level',
@@ -36,6 +38,7 @@ class ComponentRequirementSerializer(serializers.ModelSerializer):
             'filter_results',
             'selected_sku',
             'selected_product_specs',
+            'accessory_meta',
             'status',
             'composition_group_node',
             'children',
@@ -43,7 +46,7 @@ class ComponentRequirementSerializer(serializers.ModelSerializer):
         read_only_fields = [
             'id', 'effective_requirements', 'cascade_params',
             'filter_results', 'selected_sku',
-            'selected_product_specs',
+            'selected_product_specs', 'accessory_meta',
             'path', 'level',
         ]
 
@@ -52,6 +55,15 @@ class ComponentRequirementSerializer(serializers.ModelSerializer):
 
     def get_equipment_type_name(self, obj):
         return obj.equipment_type.name if obj.equipment_type else None
+
+    def get_group_type(self, obj):
+        meta = obj.accessory_meta or {}
+        if meta.get('group_type'):
+            return meta['group_type']
+        cg = obj.composition_group_node
+        if cg and cg.group_type:
+            return cg.group_type
+        return 'optional'
 
     def get_children(self, obj):
         if hasattr(obj, '_prefetched_children'):

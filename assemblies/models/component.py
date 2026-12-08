@@ -74,6 +74,12 @@ class ComponentRequirement(models.Model):
         blank=True,
         help_text="Фактические характеристики выбранного продукта (снапшот)",
     )
+    accessory_meta = models.JSONField(
+        null=True,
+        blank=True,
+        help_text="Метаданные аксессуара, развёрнутого из структуры модели "
+                  "(kind/position/purpose/role/role_label/thread_*)",
+    )
 
     status = models.CharField(
         max_length=32,
