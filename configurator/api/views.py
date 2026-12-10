@@ -44,6 +44,7 @@ from configurator.services.filter_engine import (
 )
 from configurator.services.cascade import cascade_after_select
 from assemblies.services import fork_assembly, fixate, assembly_to_cart, assembly_to_request_goods
+from assemblies.services.goods import iter_assembly_lines
 from configurator.api.serializers import (
     AssemblyRequirementsSerializer,
     AssemblyRequirementsCreateSerializer,
@@ -211,18 +212,16 @@ class AssemblyBomView(APIView):
     def get(self, request, pk):
         assembly = get_object_or_404(AssemblyRequirements, pk=pk)
 
-        components = assembly.components.filter(
-            status='selected',
-        ).select_related('equipment_type').order_by('path')
-
         bom = []
-        for cr in components:
+        for cr, qty, path in iter_assembly_lines(assembly):
+            if not cr.selected_sku_id:
+                continue
             bom.append({
                 'component_id': cr.id,
                 'equipment_type': cr.equipment_type.code if cr.equipment_type else None,
                 'equipment_name': cr.equipment_type.name if cr.equipment_type else None,
-                'path': cr.path,
-                'quantity': cr.quantity,
+                'path': path,
+                'quantity': qty,
                 'sku_id': cr.selected_sku_id,
                 'sku_code': cr.selected_sku.code if cr.selected_sku else None,
                 'product_name': cr.selected_product_specs.get('name', '') if cr.selected_product_specs else '',

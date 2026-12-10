@@ -28,6 +28,16 @@ class CartItem(models.Model):
         verbose_name=_('SKU'),
     )
 
+    assembly = models.ForeignKey(
+        'assemblies.AssemblyRequirements',
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='cart_items',
+        verbose_name=_('Сборка-источник'),
+        help_text=_('Сборка, из которой добавлена позиция (provenance)'),
+    )
+
     quantity = models.PositiveIntegerField(
         default=1,
         verbose_name=_('Количество'),

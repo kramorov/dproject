@@ -31,6 +31,17 @@ def fixate(assembly: AssemblyRequirements, *, user=None, comment: str = "") -> A
             f"{unresolved} узлов не в терминальном статусе ({'/'.join(TERMINAL_STATUSES)})"
         )
 
+    unfixed_modules = [
+        m for m in _collect_module_assemblies(assembly) if m.status != "fixed"
+    ]
+    if unfixed_modules:
+        raise ValueError(
+            f"Нельзя закрепить сборку #{assembly.id}: "
+            f"{len(unfixed_modules)} вложенных сборок-модулей не закреплены "
+            f"(сначала закрепите их): "
+            + ", ".join(f"#{m.id}" for m in unfixed_modules)
+        )
+
     assembly.status = "fixed"
     assembly.revision = _chain_depth(assembly) + 1
     assembly.fixed_at = timezone.now()
@@ -57,3 +68,33 @@ def _chain_depth(assembly: AssemblyRequirements) -> int:
         current = current.parent_assembly
         depth += 1
     return depth
+
+
+def _collect_module_assemblies(assembly: AssemblyRequirements) -> list[AssemblyRequirements]:
+    """Все вложенные сборки-модули (assembly_ref) транзитивно, без дублей и циклов.
+
+    Закрепление родителя допустимо только когда все модули по цепочке уже
+    закреплены — иначе snapshot разойдётся с живым деревом модуля.
+    """
+    modules: list[AssemblyRequirements] = []
+    seen: set[int] = set()
+    stack: list[AssemblyRequirements] = [assembly]
+    while stack:
+        current = stack.pop()
+        if current.id in seen:
+            continue
+        seen.add(current.id)
+        ref_ids = list(
+            current.components.exclude(assembly_ref_id=None)
+            .values_list("assembly_ref_id", flat=True)
+        )
+        for ref_id in ref_ids:
+            if ref_id in seen:
+                continue
+            seen.add(ref_id)
+            ref = AssemblyRequirements.objects.filter(id=ref_id).first()
+            if ref is None:
+                continue
+            modules.append(ref)
+            stack.append(ref)
+    return modules

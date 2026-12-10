@@ -520,4 +520,60 @@ AssembliesPage/App, requests App, TopMenu, локали); assy.md; db.sqlite3.
 4. Сквозной смоук полного цикла: собрать → модуль → товары → КП.
 5. Закоммитить накопленное.
 
+---
+
+# SESSION — 2026-12-10 (ревью моделей сборок: целостность, фиксы)
+
+Канон данных — `db.sqlite3`. Ревью `assemblies` (модели + сервисы + API + мосты
+goods/MBOM/КП) как Chief Engineer. Исправлено 6 дефектов; 2.1/2.2 отложены.
+
+## Исправлено
+
+- **fork терял `accessory_meta`** (`assemblies/services/fork.py`): `_clone_components`
+  теперь копирует `accessory_meta` (метаданные портов/КВ-отверстий не теряются при форке).
+- **MBOM не умножал количество модуля** (`assemblies/services/mbom.py`): в `_walk`
+  добавлен множитель (родитель × ребёнок) + `seen.discard` — один модуль, вставленный
+  дважды, разворачивается каждый раз (DAG).
+- **`replace=True` стирал чужие строки** (`assemblies/services/goods.py`):
+  `assembly_to_request_goods` удаляет только `filter(assembly=...)`;
+  `assembly_to_cart` — то же, для чего в `CartItem` добавлен FK `assembly`
+  (миграция `cart/0005`, применена). Новые позиции пишутся с provenance.
+- **PATCH компонента обходил каскад** (`configurator/api/serializers.py`): из
+  `ComponentRequirementUpdateSerializer` убран `selected_sku` (выбор только через `/select/`).
+- **fixate без закреплённых модулей** (`assemblies/services/fixate.py`): guard —
+  все вложенные `assembly_ref` по цепочке должны быть `fixed` (иначе snapshot
+  разойдётся с живым деревом). Хелпер `_collect_module_assemblies` (транзитивно, без циклов).
+- **`/bom/` игнорировал модули и множитель** (`configurator/api/views.py`): переведён
+  на общий генератор `iter_assembly_lines` (`assemblies/services/goods.py`) —
+  рекурсия в модули + умножение количества; структурные узлы без SKU пропускаются.
+  `assembly_lines` теперь обёртка над тем же генератором.
+
+## Проверено
+
+- py_compile OK; `makemigrations cart assemblies --check` — «No changes».
+- `migrate cart` применено (0005) к db.sqlite3.
+- Тесты: assemblies 27/27, configurator 40/40.
+
+## Отложено (согласовано)
+
+- **2.1** — инверсия приоритета в `filter_engine._build_filter_params` (cascade
+  перетирает own; фильтр должен читать `effective_requirements`).
+- **2.2** — две схемы валидации (`validate_requirements` по ETP vs отбор по
+  FilterDefinition; валидатор не подключён к PATCH).
+- (наблюдение) `ConfiguratorPaKitPage.toggleComponent` шлёт `status` вместо `included`.
+
+## Фронт (проверено, не менялось)
+
+- Меню «Конфигураторы»: «Журнал сборок» → `/admin/assemblies` (AssembliesPage) — есть;
+  но маршрут `meta.section='admin_section'` (guard редиректит неадмина на /login),
+  пункт при этом виден всем. «Комплексный подбор оборудования» → `/selector/complex`
+  (ComplexSelectionPage) — конфигуратор сборок, без ограничений. Заглушки
+  `/configurator/{ea,pa}-assemblies` — PlaceholderPage.
+
+## Незакоммичено (накоплено + сегодня)
+
+- assemblies/services/{fork,mbom,fixate,goods,__init__}.py, assemblies/tests/test_services.py,
+  configurator/api/{views,serializers}.py, cart/models/cart_item.py, cart/migrations/0005,
+  db.sqlite3 (+ весь бэклог прошлых сессий: configurator/*, commercial/*, frontend/*, assy.md и т.д.).
+
 

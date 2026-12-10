@@ -24,6 +24,7 @@ from assemblies.services import (
     assembly_lines,
     assembly_to_request_goods,
     build_assembly_snapshot,
+    materialize_mbom,
 )
 from configurator.services.expander import expand_composition_group
 from core.models import EquipmentType
@@ -136,6 +137,42 @@ class FixateTest(unittest.TestCase):
         a.refresh_from_db()
         self.assertEqual(a.revision, 1)
 
+    def test_fixate_blocked_by_unfixed_module(self):
+        # Вложенный модуль в draft запрещает закрепить родителя.
+        module = AssemblyRequirements.objects.create(
+            composition_group=self.cg, status="draft",
+        )
+        self.assemblies.append(module)
+        parent = self._make()
+        parent.components.update(status="selected")
+        ComponentRequirement.objects.create(
+            assembly=parent, equipment_type=None,
+            path="M1", level=1, order=9999, status="selected", included=True,
+            quantity=1, assembly_ref=module,
+        )
+        with self.assertRaises(ValueError):
+            fixate(parent)
+
+    def test_fixate_ok_with_fixed_module(self):
+        # Закреплённый модуль не блокирует закрепление родителя.
+        module = AssemblyRequirements.objects.create(
+            composition_group=self.cg, status="draft",
+        )
+        self.assemblies.append(module)
+        module.components.update(status="selected")
+        fixate(module)
+
+        parent = self._make()
+        parent.components.update(status="selected")
+        ComponentRequirement.objects.create(
+            assembly=parent, equipment_type=None,
+            path="M1", level=1, order=9999, status="selected", included=True,
+            quantity=1, assembly_ref=module,
+        )
+        fixate(parent)
+        parent.refresh_from_db()
+        self.assertEqual(parent.status, "fixed")
+
 
 class ValidatorTest(unittest.TestCase):
     def test_unknown_key(self):
@@ -176,6 +213,7 @@ class GoodsSnapshotTest(unittest.TestCase):
         )
         self.assemblies = []
         self.requests = []
+        self.mboms = []
 
     def tearDown(self):
         for a in self.assemblies:
@@ -186,6 +224,11 @@ class GoodsSnapshotTest(unittest.TestCase):
         for r in self.requests:
             try:
                 r.delete()
+            except Exception:
+                pass
+        for m in self.mboms:
+            try:
+                m.delete()
             except Exception:
                 pass
         try:
@@ -286,3 +329,21 @@ class GoodsSnapshotTest(unittest.TestCase):
         a.refresh_from_db()
         self.assertIsNotNone(a.snapshot)
         self.assertEqual(a.snapshot["total_components"], a.components.count())
+
+    def test_mbom_duplicate_module_expands_each(self):
+        # Один и тот же модуль дважды → каждый инстанс разворачивается в MBOM.
+        module = self._module(quantity=1)
+        fixate(module)
+
+        parent = self._assembly(name="parent-dup")
+        for i in (1, 2):
+            ComponentRequirement.objects.create(
+                assembly=parent, equipment_type=None,
+                path=f"M{i}", level=1, order=i, status="selected", included=True,
+                quantity=1, assembly_ref=module,
+            )
+        fixate(parent)
+
+        mbom = materialize_mbom(parent)
+        self.mboms.append(mbom)
+        self.assertEqual(mbom.items.filter(sku__isnull=False).count(), 2)

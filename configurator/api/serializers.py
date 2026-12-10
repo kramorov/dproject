@@ -87,7 +87,7 @@ class ComponentRequirementUpdateSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = ComponentRequirement
-        fields = ['own_requirements', 'status', 'included', 'selected_sku', 'quantity']
+        fields = ['own_requirements', 'status', 'included', 'quantity']
 
 
 class AssemblyRequirementsSerializer(serializers.ModelSerializer):

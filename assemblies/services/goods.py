@@ -14,6 +14,30 @@ from django.db import models, transaction
 from assemblies.models import AssemblyRequirements
 
 
+def iter_assembly_lines(assembly: AssemblyRequirements):
+    """Yield (component, quantity, path) для включённых компонентов сборки.
+
+    Вложенные сборки-модули (assembly_ref) разворачиваются с умножением
+    количества (родитель × ребёнок); путь инлайн-компонента префиксуется
+    путём узла-модуля. Узел-модуль сам в выдачу не попадает.
+    """
+    seen = {assembly.id}
+
+    def walk(components, multiplier: int, prefix: str):
+        for cr in components.filter(included=True).order_by("order", "path"):
+            qty = (cr.quantity or 1) * multiplier
+            path = f"{prefix}{cr.path}"
+            if cr.assembly_ref_id and cr.assembly_ref_id not in seen:
+                # Вложенная сборка — рекурсия в её дерево (защита от циклов).
+                seen.add(cr.assembly_ref_id)
+                yield from walk(cr.assembly_ref.components, qty, f"{path}/")
+                seen.discard(cr.assembly_ref_id)
+                continue
+            yield cr, qty, path
+
+    yield from walk(assembly.components, 1, "")
+
+
 def assembly_lines(assembly: AssemblyRequirements) -> list[dict]:
     """Плоские строки товаров сборки (включённые компоненты с selected_sku).
 
@@ -22,29 +46,16 @@ def assembly_lines(assembly: AssemblyRequirements) -> list[dict]:
         Вложенные сборки-модули разворачиваются с quantity = родитель × ребёнок.
     """
     lines: list[dict] = []
-
-    def walk(components, multiplier: int, seen: set):
-        for cr in components.filter(included=True).order_by("order", "path"):
-            qty = (cr.quantity or 1) * multiplier
-
-            if cr.assembly_ref_id and cr.assembly_ref_id not in seen:
-                # Вложенная сборка — рекурсия в её дерево (защита от циклов).
-                seen.add(cr.assembly_ref_id)
-                walk(cr.assembly_ref.components, qty, seen)
-                seen.discard(cr.assembly_ref_id)
-                continue
-
-            if cr.selected_sku_id:
-                sku = cr.selected_sku
-                lines.append({
-                    "sku_id": sku.id,
-                    "code": getattr(sku, "code", "") or "",
-                    "name": getattr(sku, "name", "") or "",
-                    "quantity": qty,
-                    "path": cr.path,
-                })
-
-    walk(assembly.components, 1, {assembly.id})
+    for cr, qty, path in iter_assembly_lines(assembly):
+        if cr.selected_sku_id:
+            sku = cr.selected_sku
+            lines.append({
+                "sku_id": sku.id,
+                "code": getattr(sku, "code", "") or "",
+                "name": getattr(sku, "name", "") or "",
+                "quantity": qty,
+                "path": path,
+            })
     return lines
 
 
@@ -60,7 +71,8 @@ def assembly_to_request_goods(assembly, request, *, replace: bool = False) -> tu
 
     with transaction.atomic():
         if replace:
-            request.goods.all().delete()
+            # Только строки, добавленные из этой сборки — не трогаем ручные позиции.
+            request.goods.filter(assembly=assembly).delete()
 
         max_position = request.goods.aggregate(
             _max=models.Max("position")
@@ -106,13 +118,15 @@ def assembly_to_cart(
                 client_request=client_request,
             )
         elif replace:
-            cart.items.all().delete()
+            # Только позиции, добавленные из этой сборки — не трогаем ручные.
+            cart.items.filter(assembly=assembly).delete()
 
         for line in lines:
             CartItem.objects.create(
                 cart=cart,
                 sku_id=line["sku_id"],
                 quantity=line["quantity"],
+                assembly=assembly,
             )
 
     return cart, lines

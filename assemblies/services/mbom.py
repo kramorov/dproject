@@ -36,24 +36,25 @@ def materialize_mbom(fixed_assembly, *, name: str | None = None, code: str | Non
         if not created:
             return mbom  # уже материализован — идемпотентно
 
-        def _walk(assembly, parent_item, seen):
+        def _walk(assembly, parent_item, multiplier, seen):
             if assembly.id in seen:
                 return
             seen.add(assembly.id)
             for cr in assembly.components.filter(included=True).order_by("order", "path"):
+                qty = (cr.quantity or 1) * multiplier
                 item = MBOMItem.objects.create(
                     mbom=mbom,
                     parent=parent_item,
                     equipment_type=cr.equipment_type,
                     composition_group=cr.composition_group_node,
                     sku=cr.selected_sku,  # null для составного узла
-                    quantity=cr.quantity or 1,
+                    quantity=qty,
                     position=cr.order,
                 )
                 # Вложенная сборка-модуль → разворачиваем её дерево как детей.
                 if cr.assembly_ref_id:
-                    _walk(cr.assembly_ref, item, seen)
-
-        _walk(fixed_assembly, None, set())
+                    _walk(cr.assembly_ref, item, qty, seen)
+            seen.discard(assembly.id)  # DAG: один модуль можно вставить несколько раз
+        _walk(fixed_assembly, None, 1, set())
 
     return mbom

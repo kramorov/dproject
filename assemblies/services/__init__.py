@@ -4,7 +4,7 @@ from .validator import validate_requirements
 from .resolution import get_current_assembly, get_assembly_chain
 from .mbom import materialize_mbom
 from .snapshot import build_assembly_snapshot
-from .goods import assembly_lines, assembly_to_cart, assembly_to_request_goods
+from .goods import assembly_lines, assembly_to_cart, assembly_to_request_goods, iter_assembly_lines
 
 __all__ = [
     "fork_assembly",
@@ -15,6 +15,7 @@ __all__ = [
     "materialize_mbom",
     "build_assembly_snapshot",
     "assembly_lines",
+    "iter_assembly_lines",
     "assembly_to_cart",
     "assembly_to_request_goods",
 ]
