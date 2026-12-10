@@ -74,6 +74,19 @@
             Выбрано {{ selectionSelected }} из {{ selectionTotal }} компонентов
             <span v-if="selectionSkipped"> · {{ selectionSkipped }} пропущено</span>
           </div>
+          <div class="save-row">
+            <input v-model="assemblyName" class="name-input" placeholder="Название сборки" />
+            <button class="btn-secondary btn-small" @click="saveAssemblyName" :disabled="saving">
+              {{ saving ? 'Сохранение…' : '💾 Сохранить' }}
+            </button>
+            <button class="btn-secondary btn-small" @click="fixateAssembly" :disabled="fixating">
+              {{ fixating ? 'Закрепление…' : '🔒 Закрепить' }}
+            </button>
+            <span class="assembly-id">#{{ assembly.id }}</span>
+          </div>
+          <div class="save-row">
+            <button class="btn-secondary btn-small" @click="openModulePicker">📦 Вставить модуль</button>
+          </div>
           <div v-if="isComplete" class="bom-block">
             <div class="bom-ready">✅ Сборка укомплектована</div>
             <button class="btn-primary btn-small" @click="loadBom" :disabled="bomLoading">
@@ -153,6 +166,9 @@
                     <option :value="null">— Не указано —</option>
                     <option v-for="opt in field.options" :key="opt.id" :value="opt.id">{{ opt.name }}</option>
                   </select>
+                  <input v-else-if="isNumeric(field)" type="number"
+                         v-model.number="ownReqs[field.param_name]"
+                         @change="saveOwnReqs" />
                   <input v-else type="text" v-model="ownReqs[field.param_name]"
                          @change="saveOwnReqs" />
                 </div>
@@ -204,6 +220,23 @@
         </section>
       </main>
     </div>
+
+    <!-- Модалка вставки модуля (вложенной сборки) -->
+    <div v-if="showModulePicker" class="modal-backdrop" @click.self="showModulePicker=false">
+      <div class="module-modal">
+        <h3>Вставить сборку-модуль</h3>
+        <select v-model="selectedModuleId" class="type-select">
+          <option :value="null">— Выберите сборку —</option>
+          <option v-for="m in modules" :key="m.id" :value="m.id">
+            {{ m.name || ('#' + m.id) }} <small v-if="m.composition_group_code">({{ m.composition_group_code }})</small>
+          </option>
+        </select>
+        <div class="actions">
+          <button class="btn-primary btn-small" @click="addModule" :disabled="!selectedModuleId">Вставить</button>
+          <button class="btn-secondary btn-small" @click="showModulePicker=false">Отмена</button>
+        </div>
+      </div>
+    </div>
   </div>
 </template>
 
@@ -223,6 +256,12 @@ export default {
       assembly: null,
       selectedComponentId: null,
       globalReqs: { temp_min: null, temp_max: null, exd: null, pressure: 6 },
+      assemblyName: 'Комплексный подбор',
+      saving: false,
+      fixating: false,
+      modules: [],
+      showModulePicker: false,
+      selectedModuleId: null,
       ownReqs: {},
       cascadeReqs: {},
       filterSchema: null,
@@ -311,7 +350,7 @@ export default {
       try {
         const { data } = await api.post('/configurator/assemblies/', {
           composition_group_id: cgId,
-          name: 'Комплексный подбор',
+          name: this.assemblyName,
           global_requirements: this.globalReqs,
         })
         this.assembly = data
@@ -339,6 +378,52 @@ export default {
       finally { this.bomLoading = false }
     },
 
+    async saveAssemblyName() {
+      if (!this.assembly) return
+      this.saving = true
+      try {
+        await api.patch(`/configurator/assemblies/${this.assembly.id}/`, { name: this.assemblyName })
+      } catch (e) { console.warn('Save name failed', e) }
+      finally { this.saving = false }
+    },
+
+    async fixateAssembly() {
+      if (!this.assembly) return
+      this.fixating = true
+      try {
+        await api.post(`/configurator/assemblies/${this.assembly.id}/fixate/`, {})
+        this.bom = null
+        this.refreshAssembly()
+      } catch (e) {
+        this.error = e.response?.data?.error || e.displayMessage || 'Ошибка закрепления'
+      } finally { this.fixating = false }
+    },
+
+    async openModulePicker() {
+      if (!this.modules.length) {
+        try {
+          const { data } = await api.get('/configurator/assemblies/')
+          // Нельзя вкладывать сборку саму в себя.
+          this.modules = (Array.isArray(data) ? data : []).filter(a => a.id !== this.assembly.id)
+        } catch (e) { console.warn('Load modules failed', e) }
+      }
+      this.selectedModuleId = this.modules[0]?.id || null
+      this.showModulePicker = true
+    },
+
+    async addModule() {
+      if (!this.assembly || !this.selectedModuleId) return
+      try {
+        await api.post(`/configurator/assemblies/${this.assembly.id}/add-module/`, {
+          assembly_ref_id: this.selectedModuleId,
+        })
+        this.showModulePicker = false
+        await this.refreshAssembly()
+      } catch (e) {
+        this.error = e.response?.data?.error || e.displayMessage || 'Ошибка вставки модуля'
+      }
+    },
+
     reset() {
       this.assembly = null
       this.selectedComponentId = null
@@ -352,11 +437,18 @@ export default {
 
     nodeLabel(node) {
       let label = node.equipment_type_name || node.label || 'Группа'
+      if (node.assembly_ref_name) {
+        label = `📦 ${node.assembly_ref_name}`
+      }
       const meta = node.accessory_meta
       if (meta && meta.purpose) {
         label = `${label} — ${meta.purpose}`
       }
       return label
+    },
+
+    isModule(node) {
+      return !!node.assembly_ref
     },
 
     selectedProductId(node) {
@@ -469,6 +561,12 @@ export default {
       const hasCascade = this.cascadeReqs[k] !== undefined && this.cascadeReqs[k] !== null && this.cascadeReqs[k] !== ''
       const hasOwn = this.ownReqs[k] !== undefined && this.ownReqs[k] !== null && this.ownReqs[k] !== ''
       return hasCascade && !hasOwn
+    },
+
+    isNumeric(field) {
+      // Числовые фильтры (kv_min/kv_max, temp_min/temp_max, gte/lte) — number-input,
+      // а не select со значениями каталога.
+      return ['gte', 'lte', 'min', 'max', 'temp_min', 'temp_max'].includes(field.filter_type)
     },
 
     derivedValue(field) {
@@ -641,6 +739,13 @@ h3 { margin: 0 0 8px; font-size: 1rem; }
 .relaxed-note { background: #fff3cd; padding: 8px 12px; border-radius: 4px; font-size: 0.85rem; margin: 8px 0; }
 .error-msg { background: #fee; color: #c00; padding: 10px 16px; border-radius: 6px; margin: 12px 0; }
 .progress-line { font-size: 0.9rem; color: #333; margin: 4px 0 8px; }
+.save-row { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+.name-input { padding: 5px 8px; border: 1px solid #ccc; border-radius: 4px; font-size: 0.85rem; flex: 1; min-width: 0; }
+.assembly-id { font-size: 0.75rem; color: #999; }
+.modal-backdrop { position: fixed; inset: 0; background: rgba(0,0,0,.35); display: flex; align-items: center; justify-content: center; z-index: 50; }
+.module-modal { background: #fff; padding: 20px; border-radius: 8px; min-width: 360px; display: flex; flex-direction: column; gap: 12px; }
+.module-modal h3 { margin: 0; }
+.module-modal .type-select { width: 100%; }
 .bom-block { margin-top: 8px; }
 .bom-ready { color: #2e7d32; font-weight: 600; margin-bottom: 8px; }
 .bom-list { display: flex; flex-direction: column; gap: 6px; margin-top: 10px; }

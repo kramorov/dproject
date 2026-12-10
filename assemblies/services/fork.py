@@ -76,6 +76,8 @@ def _clone_components(source: AssemblyRequirements, clone: AssemblyRequirements)
             level=cr.level,
             order=cr.order,
             included=cr.included,
+            quantity=cr.quantity,
+            assembly_ref=cr.assembly_ref,
             own_requirements=copy.deepcopy(cr.own_requirements or {}),
             effective_requirements=copy.deepcopy(cr.effective_requirements or {}),
             cascade_params=copy.deepcopy(cr.cascade_params),

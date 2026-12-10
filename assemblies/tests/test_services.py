@@ -14,15 +14,20 @@ if not os.environ.get("DJANGO_SETTINGS_MODULE"):
     django.setup()
 
 from ai_assistant.models import CompositionGroup
-from assemblies.models import AssemblyRequirements
+from assemblies.models import AssemblyRequirements, ComponentRequirement
 from assemblies.services import (
     fork_assembly,
     fixate,
     validate_requirements,
     get_current_assembly,
     get_assembly_chain,
+    assembly_lines,
+    assembly_to_request_goods,
+    build_assembly_snapshot,
 )
 from configurator.services.expander import expand_composition_group
+from core.models import EquipmentType
+from sku.models import SKU
 
 
 class ForkTest(unittest.TestCase):
@@ -158,3 +163,126 @@ class ResolutionTest(unittest.TestCase):
         self.assertEqual(ids[1], a1.id)
         a1.delete()
         a2.delete()
+
+
+class GoodsSnapshotTest(unittest.TestCase):
+    """Тесты goods (assembly_lines/to_request_goods) и snapshot с вложенными модулями."""
+
+    def setUp(self):
+        self.cg = CompositionGroup.objects.get(code="pa-kit", is_active=True)
+        self.lsb_et = EquipmentType.objects.get(code="lsb")
+        self.sku, _ = SKU.objects.get_or_create(
+            code="test-goods-sku", defaults={"name": "Test Goods SKU"},
+        )
+        self.assemblies = []
+        self.requests = []
+
+    def tearDown(self):
+        for a in self.assemblies:
+            try:
+                a.delete()
+            except Exception:
+                pass
+        for r in self.requests:
+            try:
+                r.delete()
+            except Exception:
+                pass
+        try:
+            self.sku.delete()
+        except Exception:
+            pass
+
+    def _assembly(self, name=""):
+        a = AssemblyRequirements.objects.create(composition_group=self.cg, status="draft", name=name)
+        self.assemblies.append(a)
+        return a
+
+    def _request(self):
+        from datetime import date
+        from client_requests.models import ClientRequest
+        r = ClientRequest.objects.create(name="test-req", request_date=date.today())
+        self.requests.append(r)
+        return r
+
+    def _module(self, quantity=2):
+        module = self._assembly(name="module")
+        ComponentRequirement.objects.create(
+            assembly=module, equipment_type=self.lsb_et,
+            path="1", level=1, order=1, status="selected", included=True,
+            quantity=quantity, selected_sku=self.sku,
+        )
+        return module
+
+    def test_assembly_lines_flat(self):
+        a = self._assembly()
+        ComponentRequirement.objects.create(
+            assembly=a, equipment_type=self.lsb_et,
+            path="1", level=1, order=1, status="selected", included=True,
+            quantity=4, selected_sku=self.sku,
+        )
+        lines = assembly_lines(a)
+        self.assertEqual(len(lines), 1)
+        self.assertEqual(lines[0]["quantity"], 4)
+        self.assertEqual(lines[0]["sku_id"], self.sku.id)
+
+    def test_assembly_lines_module_multiplies_quantity(self):
+        module = self._module(quantity=2)
+        parent = self._assembly(name="parent")
+        ComponentRequirement.objects.create(
+            assembly=parent, equipment_type=None,
+            path="M1", level=1, order=1, status="selected", included=True,
+            quantity=3, assembly_ref=module,
+        )
+        lines = assembly_lines(parent)
+        self.assertEqual(len(lines), 1)
+        self.assertEqual(lines[0]["quantity"], 6)  # 3 × 2
+
+    def test_assembly_to_request_goods(self):
+        from client_requests.models import RequestGoodsItem
+        a = self._assembly()
+        ComponentRequirement.objects.create(
+            assembly=a, equipment_type=self.lsb_et,
+            path="1", level=1, order=1, status="selected", included=True,
+            quantity=2, selected_sku=self.sku,
+        )
+        created, lines = assembly_to_request_goods(a, self._request())
+        self.assertEqual(created, 1)
+        self.assertEqual(RequestGoodsItem.objects.filter(request=self.requests[0]).count(), 1)
+
+    def test_snapshot_inlines_module(self):
+        module = self._module(quantity=2)
+        parent = self._assembly(name="parent")
+        module_node = ComponentRequirement.objects.create(
+            assembly=parent, equipment_type=None,
+            path="M1", level=1, order=1, status="selected", included=True,
+            quantity=3, assembly_ref=module,
+        )
+        snap = build_assembly_snapshot(parent)
+        # узел-модуль + инлайн-компонент модуля
+        self.assertEqual(snap["total_components"], 2)
+        inlined = [c for c in snap["components"] if c.get("module_ref_id") == module.id]
+        self.assertEqual(len(inlined), 1)
+        self.assertEqual(inlined[0]["selected_sku_code"], self.sku.code)
+        # корень модуля привязан к узлу-модулю в снимке
+        self.assertEqual(inlined[0]["parent"], module_node.id)
+        self.assertEqual(inlined[0]["path"], f"{module_node.path}/{inlined[0]['path'].split('/')[-1]}")
+
+    def test_snapshot_module_cycle_guard(self):
+        # Модуль не может ссылаться сам на себя — snapshot не зацикливается.
+        a = self._assembly(name="self-ref")
+        ComponentRequirement.objects.create(
+            assembly=a, equipment_type=None,
+            path="M1", level=1, order=1, status="selected", included=True,
+            quantity=1, assembly_ref_id=a.id,  # сам на себя
+        )
+        snap = build_assembly_snapshot(a)
+        self.assertEqual(snap["total_components"], 1)  # без разворачивания себя
+
+    def test_fixate_writes_snapshot(self):
+        a = self._assembly(name="to-fix")
+        a.components.update(status="selected")
+        fixate(a)
+        a.refresh_from_db()
+        self.assertIsNotNone(a.snapshot)
+        self.assertEqual(a.snapshot["total_components"], a.components.count())

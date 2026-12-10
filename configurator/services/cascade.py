@@ -31,6 +31,8 @@ from configurator.models import (
 )
 from configurator.services.registry import get_product_model_class
 from configurator.services.resolver import resolve_effective_requirements
+from configurator.services.condition import evaluate_condition
+from configurator.services.derivation_functions import apply_function
 
 logger = logging.getLogger(__name__)
 
@@ -40,6 +42,8 @@ def resolve_derivation_params(
     target_type,
     source_specs: dict,
     product_id: Optional[int] = None,
+    global_specs: Optional[dict] = None,
+    own_specs: Optional[dict] = None,
 ) -> dict:
     """
     Вычисляет cascade_params для пары типов (source_type → target_type).
@@ -53,7 +57,9 @@ def resolve_derivation_params(
         source_specs: dict характеристик выбранного продукта (плоский __dict__
             или вложенный по `__` путям).
         product_id: ID выбранного продукта — для fallback в БД, если значение
-            не найдено в source_specs.
+            не найдено в source_specs (только scope=product).
+        global_specs: глобальные требования сборки (scope=global).
+        own_specs: собственные требования компонента (scope=own).
 
     Returns:
         {target_param: value} — значения, проброшенные из источника. Пустой dict,
@@ -65,21 +71,36 @@ def resolve_derivation_params(
         is_active=True,
     ).order_by("priority")
 
+    source_specs = source_specs or {}
+    global_specs = global_specs or {}
+    own_specs = own_specs or {}
+
+    # Контекст для condition: namespaces product/global/own + плоский фоллбэк
+    # полей продукта (обратная совместимость с прежним форматом condition).
+    context: dict = {}
+    context.update(source_specs)
+    context["product"] = source_specs
+    context["global"] = global_specs
+    context["own"] = own_specs
+
     params: dict[str, object] = {}
     for rule in rules:
-        # Условие срабатывания
-        if rule.condition and not _check_condition(rule.condition, source_specs):
+        # Условие срабатывания (грамматика when)
+        if rule.condition and not evaluate_condition(rule.condition, context):
             continue
 
-        # Значение из спецификации продукта (вложенные пути через __)
-        value = _get_nested_value(source_specs, rule.source_product_field)
+        source_dict = _scope_dict(
+            rule.source_scope, source_specs, global_specs, own_specs,
+        )
+        assignments = _build_assignments(rule)
 
-        # Fallback: напрямую из БД продукта
-        if value is None and product_id is not None:
-            value = _fetch_product_field(source_type, product_id, rule.source_product_field)
-
-        if value is not None:
-            params[rule.target_param] = _apply_transform(value, rule.transform)
+        for target_param, spec in assignments.items():
+            value = _resolve_source_value(
+                rule, spec, source_dict, source_type, product_id,
+            )
+            if value is None:
+                continue
+            params[target_param] = _apply_value_spec(value, spec, context)
 
     return params
 
@@ -129,6 +150,8 @@ def _apply_derivation_rules(component: ComponentRequirement) -> dict[int, dict]:
     source_specs = component.selected_product_specs or {}
     product_id = _sku_product_id(component.selected_sku)
     assembly = component.assembly
+    global_specs = assembly.global_requirements or {} if assembly else {}
+    own_specs = component.own_requirements or {}
 
     child_crs = assembly.components.filter(
         parent=component,
@@ -145,6 +168,8 @@ def _apply_derivation_rules(component: ComponentRequirement) -> dict[int, dict]:
             target_type=child.equipment_type,
             source_specs=source_specs,
             product_id=product_id,
+            global_specs=global_specs,
+            own_specs=own_specs,
         )
         if not params:
             continue
@@ -426,22 +451,49 @@ def _resolve_target_function(component: ComponentRequirement, obj) -> Optional[s
 
 # ── Helpers ──
 
-def _check_condition(condition: dict, specs: dict) -> bool:
-    """Проверяет condition DerivationRule против specs продукта."""
-    field = condition.get('field', '')
-    expected = condition.get('value')
-    if not field or expected is None:
-        return True
-    actual = _get_nested_value(specs, field)
-    return str(actual) == str(expected)
+def _scope_dict(scope: str, product: dict, global_: dict, own: dict) -> dict:
+    """Выбирает словарь-источник значения по source_scope."""
+    if scope == "global":
+        return global_
+    if scope == "own":
+        return own
+    return product
 
 
-def _apply_transform(value, transform: Optional[dict]) -> object:
-    """Применяет transform-словарь к значению."""
-    if not transform:
-        return value
-    mapping = transform.get('map', {})
-    return mapping.get(str(value), value)
+def _build_assignments(rule) -> dict[str, dict]:
+    """Нормализует правило в {target_param: value_spec}.
+
+    Приоритет: assignments (мульти-назначение) над одиночным
+    target_param + transform (обратная совместимость).
+    """
+    if rule.assignments:
+        return {k: (v or {}) for k, v in dict(rule.assignments).items()}
+    if rule.target_param:
+        spec = dict(rule.transform or {})
+        return {rule.target_param: spec}
+    return {}
+
+
+def _resolve_source_value(rule, spec: dict, source_dict: dict, source_type, product_id) -> Optional[object]:
+    """Значение из source scope по полю (spec.source переопределяет поле правила)."""
+    field = spec.get("source") or rule.source_product_field
+    if not field:
+        return None
+    value = _get_nested_value(source_dict, field)
+    # Fallback: для scope=product добираем из БД продукта по id.
+    if value is None and rule.source_scope == "product" and product_id is not None:
+        value = _fetch_product_field(source_type, product_id, field)
+    return value
+
+
+def _apply_value_spec(value, spec: dict, context: dict) -> object:
+    """Применяет value_spec: function > map > прямое присваивание."""
+    if spec.get("function"):
+        return apply_function(spec["function"], value, context)
+    mapping = spec.get("map") or {}
+    if mapping:
+        return mapping.get(str(value), value)
+    return value
 
 
 def _sku_product_id(sku) -> Optional[int]:

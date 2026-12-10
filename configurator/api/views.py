@@ -23,6 +23,7 @@ from rest_framework.views import APIView
 from rest_framework.response import Response
 from rest_framework.permissions import AllowAny
 from rest_framework import status
+from django.db import models
 from django.shortcuts import get_object_or_404
 
 from ai_assistant.models import CompositionGroup
@@ -42,13 +43,22 @@ from configurator.services.filter_engine import (
     get_filter_definitions_for_model,
 )
 from configurator.services.cascade import cascade_after_select
-from assemblies.services import fork_assembly, fixate
+from assemblies.services import fork_assembly, fixate, assembly_to_cart, assembly_to_request_goods
 from configurator.api.serializers import (
     AssemblyRequirementsSerializer,
     AssemblyRequirementsCreateSerializer,
     ComponentRequirementSerializer,
     ComponentRequirementUpdateSerializer,
 )
+
+
+def _resolve_requirement_version(requirement_version_id):
+    """Резолвит ClientRequestItem по UUID (или None)."""
+    if not requirement_version_id:
+        return None
+    from client_requests.models import ClientRequestItem
+    return get_object_or_404(ClientRequestItem, pk=requirement_version_id)
+
 
 
 # ═══════════════════════════════════════════════════════════════════
@@ -89,6 +99,7 @@ class AssemblyListView(APIView):
             composition_group=cg,
             name=data.get('name', ''),
             global_requirements=data.get('global_requirements', {}),
+            requirement_version=_resolve_requirement_version(data.get('requirement_version_id')),
             status='draft',
         )
 
@@ -114,10 +125,23 @@ class AssemblyDetailView(APIView):
 
     def patch(self, request, pk):
         assembly = get_object_or_404(AssemblyRequirements, pk=pk)
-        allowed = {'name', 'global_requirements', 'status'}
+        allowed = {'name', 'global_requirements'}
         for key in allowed:
             if key in request.data:
                 setattr(assembly, key, request.data[key])
+
+        # Привязка к позиции запроса (перепривязка допустима только для draft;
+        # фиксированная сборка уже является снимком).
+        if 'requirement_version_id' in request.data:
+            if assembly.status != 'draft':
+                return Response(
+                    {'error': 'Нельзя перепривязать fixed-сборку к другой позиции'},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            assembly.requirement_version = _resolve_requirement_version(
+                request.data.get('requirement_version_id')
+            )
+
         assembly.save()
 
         # Если изменились global_requirements — пересчитываем все компоненты
@@ -182,7 +206,6 @@ class AssemblyFixateView(APIView):
 
 class AssemblyBomView(APIView):
     """GET /api/configurator/assemblies/{id}/bom/ — MBOM/EBOM."""
-
     permission_classes = [AllowAny]
 
     def get(self, request, pk):
@@ -199,6 +222,7 @@ class AssemblyBomView(APIView):
                 'equipment_type': cr.equipment_type.code if cr.equipment_type else None,
                 'equipment_name': cr.equipment_type.name if cr.equipment_type else None,
                 'path': cr.path,
+                'quantity': cr.quantity,
                 'sku_id': cr.selected_sku_id,
                 'sku_code': cr.selected_sku.code if cr.selected_sku else None,
                 'product_name': cr.selected_product_specs.get('name', '') if cr.selected_product_specs else '',
@@ -212,6 +236,148 @@ class AssemblyBomView(APIView):
             'bom': bom,
             'total_selected': len(bom),
         })
+
+
+class AssemblyToCartView(APIView):
+    """POST /api/configurator/assemblies/{id}/to-cart/ — добавить сборку в корзину (товары)."""
+
+    permission_classes = [AllowAny]
+
+    def post(self, request, pk):
+        assembly = get_object_or_404(AssemblyRequirements, pk=pk)
+
+        cart = None
+        if request.data.get('cart_id'):
+            from cart.models import Cart
+            cart = get_object_or_404(Cart, pk=request.data['cart_id'])
+
+        client_request = None
+        if request.data.get('client_request_id'):
+            from client_requests.models import ClientRequest
+            client_request = get_object_or_404(ClientRequest, pk=request.data['client_request_id'])
+
+        cart, lines = assembly_to_cart(
+            assembly,
+            cart=cart,
+            client_request=client_request,
+            replace=bool(request.data.get('replace', False)),
+        )
+
+        from cart.serializers import CartSerializer
+        return Response({
+            'cart_id': str(cart.id),
+            'cart': CartSerializer(cart).data,
+            'lines_added': len(lines),
+        })
+
+
+class AssemblyQuotationView(APIView):
+    """GET /api/configurator/assemblies/{id}/quotation/ — КП (.docx) по сборке."""
+
+    permission_classes = [AllowAny]
+
+    def get(self, request, pk):
+        assembly = get_object_or_404(AssemblyRequirements, pk=pk)
+
+        from commercial.services.assembly_quotation import build_assembly_quotation
+        docx_bytes = build_assembly_quotation(assembly)
+
+        filename = f'Assembly_{assembly.id}_quotation.docx'
+        response = Response(
+            docx_bytes,
+            content_type=(
+                'application/vnd.openxmlformats-officedocument'
+                '.wordprocessingml.document'
+            ),
+        )
+        response['Content-Disposition'] = f'attachment; filename="{filename}"'
+        return response
+
+
+class AssemblyToRequestView(APIView):
+    """POST /api/configurator/assemblies/{id}/to-request/ — добавить сборку в таблицу товаров заявки."""
+
+    permission_classes = [AllowAny]
+
+    def post(self, request, pk):
+        assembly = get_object_or_404(AssemblyRequirements, pk=pk)
+        client_request_id = request.data.get('client_request_id')
+        if not client_request_id:
+            return Response(
+                {'error': 'client_request_id is required'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        from client_requests.models import ClientRequest
+        client_request = get_object_or_404(ClientRequest, pk=client_request_id)
+
+        created, lines = assembly_to_request_goods(
+            assembly,
+            client_request,
+            replace=bool(request.data.get('replace', False)),
+        )
+        return Response({
+            'client_request_id': str(client_request.id),
+            'goods_added': created,
+            'lines': lines,
+        })
+
+
+class AssemblyAddModuleView(APIView):
+    """POST /api/configurator/assemblies/{id}/add-module/ — вставить сборку-модуль (assembly_ref)."""
+
+    permission_classes = [AllowAny]
+
+    def post(self, request, pk):
+        assembly = get_object_or_404(AssemblyRequirements, pk=pk)
+        module_id = request.data.get('assembly_ref_id')
+        if not module_id:
+            return Response(
+                {'error': 'assembly_ref_id is required'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        module = get_object_or_404(AssemblyRequirements, pk=module_id)
+        if module.id == assembly.id:
+            return Response(
+                {'error': 'Нельзя вложить сборку саму в себя'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        parent_id = request.data.get('parent_id')
+        parent = None
+        if parent_id:
+            parent = get_object_or_404(ComponentRequirement, pk=parent_id, assembly=assembly)
+
+        try:
+            quantity = int(request.data.get('quantity', 1))
+        except (TypeError, ValueError):
+            quantity = 1
+        if quantity < 1:
+            quantity = 1
+
+        max_order = assembly.components.aggregate(
+            max_order=models.Max('order')
+        )['max_order'] or 0
+        max_order += 1
+
+        cr = ComponentRequirement.objects.create(
+            assembly=assembly,
+            equipment_type=None,
+            composition_group_node=None,
+            parent=parent,
+            path=f"{parent.path}/M{max_order}" if parent else f"M{max_order}",
+            level=(parent.level + 1) if parent else 1,
+            order=max_order,
+            status='selected',
+            included=True,
+            quantity=quantity,
+            assembly_ref=module,
+        )
+
+        return Response(
+            ComponentRequirementSerializer(cr).data,
+            status=status.HTTP_201_CREATED,
+        )
 
 
 # ═══════════════════════════════════════════════════════════════════

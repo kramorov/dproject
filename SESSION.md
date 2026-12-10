@@ -451,3 +451,73 @@ M solenoid_valves/models/dv_model_line_item.py
    компоненты по `filter_type`.
 5. Косметика: на слоте можно показать сводную резьбу, если она одна для всех портов.
 
+---
+
+# SESSION — 2026-12-10 (правила каскада, сохранение сборок, товары заявки, модули)
+
+Канон данных — `db.sqlite3`. Фронт конструирования сборки — `/selector/complex`,
+журнал сборок — `/admin/assemblies`, заявки — `/requests/list`.
+
+## Сделано
+
+- **Правила каскада (DerivationRule)** — единый механизм `condition + assignments`:
+  - `condition` — полноценная грамматика `when` (exact/not_exact/icontains/gte/lte/
+    in/not_in/is_set + композиция all/any); неймспейсы `product.*/global.*/own.*`;
+  - `source_scope` (`product/global/own`) — источник значения из продукта / глобального
+    требования сборки / собственного требования родителя;
+  - `assignments` — мульти-назначение `{target_param: value_spec}`, value_spec =
+    `{source: поле}` / `{map: {...}}` / `{function: имя}` (значения только из БД).
+  - Новые файлы `configurator/services/condition.py`, `derivation_functions.py`;
+    миграция `configurator.0017`. Старый одиночный `target_param`+`transform` совместим.
+- **Фронт**: числовые фильтры (`gte/lte/temp_min/temp_max`) в `ComplexSelectionPage.vue`
+  рендерятся `type=number` (не select).
+- **Сохранение/редактирование сборки**:
+  - `POST/PATCH /assemblies/` принимают `requirement_version_id` (привязка к позиции
+    заявки; перепривязка только для draft);
+  - `AssemblyRequirements.snapshot` (миграция `assemblies.0004`) — полный снимок дерева
+    при `fixate()` (с инлайном вложенных модулей);
+  - фронт `/selector/complex`: поле названия + «Сохранить» + «Закрепить».
+- **Количество + модули**: `ComponentRequirement.quantity` и `assembly_ref`
+  (миграция `assemblies.0005`) — вложенная сборка-модуль; рекурсия в fork/snapshot/mbom/
+  goods (с `seen`-guard от циклов).
+- **Мост «сборка → товары/КП»**: `assemblies/services/goods.py` —
+  `assembly_lines` (разворачивает с умножением количества) + `assembly_to_cart` +
+  `assembly_to_request_goods`; `commercial/services/assembly_quotation.py` — КП (.docx)
+  по сборке. Эндпоинты: `POST .../to-cart/`, `POST .../to-request/`,
+  `GET .../quotation/`, `POST .../add-module/`.
+- **Товары заявки**: модель `client_requests.RequestGoodsItem` (миграция `client_requests.0015`)
+  + ViewSet `client_requests/goods/` + админка + `price` в сериализаторе.
+  Фронт заявок: таблица «Товары» + «Добавить сборку».
+- **Журнал сборок**: `AssembliesPage` — кол-во (editable), «Распечатать КП», «В корзину»;
+  пункт меню «Журнал сборок» (ru/en/cn).
+
+## Рефакторинг по итогам ревью
+
+- PATCH сборки больше не принимает `status` (переход в fixed — только `fixate`).
+- `build_assembly_snapshot` инлайнит `assembly_ref` (был неполный снимок).
+- `get_assembly_ref_name` переписан явно; `quantity` в add-module валидируется.
+
+## Проверено
+
+- `configurator/tests/runtests.py` — 40/40 OK; `assemblies/tests/runtests.py` — 24/24 OK
+  (+6 новых: goods/snapshot/модули).
+- `manage.py check` — чисто; `makemigrations --check` — нет изменений; py_compile OK;
+  `npm run build` OK. Смоуки: to-cart/to-request/quotation, рекурсия модуля (3×2=6).
+
+## Не закоммичено (накоплено + эта сессия)
+
+Модели/сервисы/миграции assemblies (0004, 0005), client_requests (0015),
+configurator (0017) + condition/derivation_functions/goods/snapshot/assembly_quotation;
+configurator api/serializers/views/urls, admin; commercial; фронт (ComplexSelectionPage,
+AssembliesPage/App, requests App, TopMenu, локали); assy.md; db.sqlite3.
+
+## Что дальше
+
+1. (отложено пользователем) LLM-extract и супервизор стыкуемости — после отладки.
+2. Фронт: в карточке заявки показать цену в «Товарах» (API уже отдаёт `price`).
+3. `assembly_ref` — UI-выбор «вставить модуль» уже есть; при желании — вложить модуль
+   под конкретный родительский узел (сейчас вставляется в корень).
+4. Сквозной смоук полного цикла: собрать → модуль → товары → КП.
+5. Закоммитить накопленное.
+
+

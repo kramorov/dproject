@@ -16,6 +16,7 @@ class ComponentRequirementSerializer(serializers.ModelSerializer):
 
     equipment_type_code = serializers.SerializerMethodField()
     equipment_type_name = serializers.SerializerMethodField()
+    assembly_ref_name = serializers.SerializerMethodField()
     group_type = serializers.SerializerMethodField()
     children = serializers.SerializerMethodField()
 
@@ -26,12 +27,15 @@ class ComponentRequirementSerializer(serializers.ModelSerializer):
             'equipment_type',
             'equipment_type_code',
             'equipment_type_name',
+            'assembly_ref_name',
             'group_type',
             'parent',
             'path',
             'level',
             'order',
             'included',
+            'quantity',
+            'assembly_ref',
             'own_requirements',
             'effective_requirements',
             'cascade_params',
@@ -56,6 +60,11 @@ class ComponentRequirementSerializer(serializers.ModelSerializer):
     def get_equipment_type_name(self, obj):
         return obj.equipment_type.name if obj.equipment_type else None
 
+    def get_assembly_ref_name(self, obj):
+        if not obj.assembly_ref_id:
+            return None
+        return obj.assembly_ref.name or f'#{obj.assembly_ref_id}'
+
     def get_group_type(self, obj):
         meta = obj.accessory_meta or {}
         if meta.get('group_type'):
@@ -78,7 +87,7 @@ class ComponentRequirementUpdateSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = ComponentRequirement
-        fields = ['own_requirements', 'status', 'included', 'selected_sku']
+        fields = ['own_requirements', 'status', 'included', 'selected_sku', 'quantity']
 
 
 class AssemblyRequirementsSerializer(serializers.ModelSerializer):
@@ -102,6 +111,7 @@ class AssemblyRequirementsSerializer(serializers.ModelSerializer):
             'requirement_version',
             'fixed_at',
             'fixation_comment',
+            'snapshot',
             'created_at',
             'updated_at',
             'components',
@@ -125,6 +135,7 @@ class AssemblyRequirementsCreateSerializer(serializers.Serializer):
     composition_group_id = serializers.IntegerField()
     name = serializers.CharField(required=False, allow_blank=True, default='')
     global_requirements = serializers.JSONField(required=False, default=dict)
+    requirement_version_id = serializers.UUIDField(required=False, allow_null=True)
 
     def validate_composition_group_id(self, value):
         from ai_assistant.models import CompositionGroup

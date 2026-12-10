@@ -8,6 +8,7 @@ from .request_snapshot import RequestSnapshot
 from .request_change_log import RequestChangeLog
 from .request_file import RequestFile
 from .comments import CommentType, ClientRequestComment, RequestItemComment
+from .request_goods_item import RequestGoodsItem
 
 __all__ = [
     'ClientRequestStatus',
@@ -21,4 +22,5 @@ __all__ = [
     'CommentType',
     'ClientRequestComment',
     'RequestItemComment',
+    'RequestGoodsItem',
 ]

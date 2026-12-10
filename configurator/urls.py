@@ -10,6 +10,10 @@ from configurator.api.views import (
     AssemblyBomView,
     AssemblyForkView,
     AssemblyFixateView,
+    AssemblyToCartView,
+    AssemblyQuotationView,
+    AssemblyToRequestView,
+    AssemblyAddModuleView,
     ComponentDetailView,
     ComponentRequirementsView,
     ComponentFilterView,
@@ -36,6 +40,10 @@ urlpatterns = [
     path('assemblies/<int:pk>/bom/', AssemblyBomView.as_view(), name='configurator_assembly_bom'),
     path('assemblies/<int:pk>/fork/', AssemblyForkView.as_view(), name='configurator_assembly_fork'),
     path('assemblies/<int:pk>/fixate/', AssemblyFixateView.as_view(), name='configurator_assembly_fixate'),
+    path('assemblies/<int:pk>/to-cart/', AssemblyToCartView.as_view(), name='configurator_assembly_to_cart'),
+    path('assemblies/<int:pk>/quotation/', AssemblyQuotationView.as_view(), name='configurator_assembly_quotation'),
+    path('assemblies/<int:pk>/to-request/', AssemblyToRequestView.as_view(), name='configurator_assembly_to_request'),
+    path('assemblies/<int:pk>/add-module/', AssemblyAddModuleView.as_view(), name='configurator_assembly_add_module'),
 
     # Components
     path('components/<int:pk>/', ComponentDetailView.as_view(), name='configurator_component_detail'),

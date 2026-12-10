@@ -50,14 +50,14 @@ DiscoverRunner.teardown_databases = lambda self, *a, **kw: None
 
 django.setup()
 
-from assemblies.tests.test_services import ForkTest, FixateTest, ValidatorTest, ResolutionTest
+from assemblies.tests.test_services import ForkTest, FixateTest, ValidatorTest, ResolutionTest, GoodsSnapshotTest
 from assemblies.tests.test_scenarios import ScenarioTest
 
 if __name__ == "__main__":
     verbose = "-v" in sys.argv
     loader = unittest.TestLoader()
     suite = unittest.TestSuite()
-    for tc in [ForkTest, FixateTest, ValidatorTest, ResolutionTest, ScenarioTest]:
+    for tc in [ForkTest, FixateTest, ValidatorTest, ResolutionTest, GoodsSnapshotTest, ScenarioTest]:
         suite.addTests(loader.loadTestsFromTestCase(tc))
 
     verbosity = 2 if verbose else 1

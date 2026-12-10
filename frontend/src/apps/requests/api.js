@@ -18,4 +18,16 @@ export default {
 
   // Типы подбора
   itemTypes() { return api.get(`${R}/item-types/`) },
+
+  // Товары заявки
+  listGoods(params = {}) { return api.get(`${R}/goods/`, { params }) },
+  createGood(data) { return api.post(`${R}/goods/`, data) },
+  updateGood(id, data) { return api.patch(`${R}/goods/${id}/`, data) },
+  deleteGood(id) { return api.delete(`${R}/goods/${id}/`) },
+
+  // Сборки → товары заявки
+  assemblies() { return api.get('/configurator/assemblies/') },
+  addAssemblyToRequest(assemblyId, clientRequestId) {
+    return api.post(`/configurator/assemblies/${assemblyId}/to-request/`, { client_request_id: clientRequestId })
+  },
 }

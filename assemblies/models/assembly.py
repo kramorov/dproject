@@ -88,6 +88,16 @@ class AssemblyRequirements(models.Model):
     )
     fixation_comment = models.TextField(blank=True, default="")
 
+    # ── Полный снимок результата (пишется при fixate) ──
+    snapshot = models.JSONField(
+        null=True,
+        blank=True,
+        help_text=(
+            "Сериализованный снимок дерева на момент закрепления (fixate). "
+            "Производная копия — источник истины ComponentRequirement."
+        ),
+    )
+
     # ── Связь с AI (опционально) ──
     conversation = models.ForeignKey(
         "ai_assistant.AIConversation",

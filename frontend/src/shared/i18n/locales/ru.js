@@ -46,6 +46,7 @@ export default {
   'menu.catalogValves': 'Каталоги арматуры',
   'menu.catalogSolutions': 'Каталог готовых решений',
   'menu.complexSelection': 'Комплексный подбор оборудования',
+  'menu.assembliesJournal': 'Журнал сборок',
   'menu.paTorqueSelector': 'Подбор пневмопривода по моменту',
   'menu.paConfigurator': 'Конфигуратор Пневмоприводов',
   'menu.posiConfigurator': 'Конфигуратор Позиционеров',

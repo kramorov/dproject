@@ -36,17 +36,24 @@ def materialize_mbom(fixed_assembly, *, name: str | None = None, code: str | Non
         if not created:
             return mbom  # уже материализован — идемпотентно
 
-        parent_map: dict[int | None, MBOMItem | None] = {None: None}
-        for cr in fixed_assembly.components.filter(included=True).order_by("order", "path"):
-            item = MBOMItem.objects.create(
-                mbom=mbom,
-                parent=parent_map.get(cr.parent_id),
-                equipment_type=cr.equipment_type,
-                composition_group=cr.composition_group_node,
-                sku=cr.selected_sku,  # null для составного узла
-                quantity=1,
-                position=cr.order,
-            )
-            parent_map[cr.id] = item
+        def _walk(assembly, parent_item, seen):
+            if assembly.id in seen:
+                return
+            seen.add(assembly.id)
+            for cr in assembly.components.filter(included=True).order_by("order", "path"):
+                item = MBOMItem.objects.create(
+                    mbom=mbom,
+                    parent=parent_item,
+                    equipment_type=cr.equipment_type,
+                    composition_group=cr.composition_group_node,
+                    sku=cr.selected_sku,  # null для составного узла
+                    quantity=cr.quantity or 1,
+                    position=cr.order,
+                )
+                # Вложенная сборка-модуль → разворачиваем её дерево как детей.
+                if cr.assembly_ref_id:
+                    _walk(cr.assembly_ref, item, seen)
+
+        _walk(fixed_assembly, None, set())
 
     return mbom

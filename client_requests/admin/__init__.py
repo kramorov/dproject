@@ -7,3 +7,4 @@ from .comment_admin import CommentTypeAdmin, ClientRequestCommentAdmin, RequestI
 from .change_log_admin import RequestChangeLogAdmin
 from .snapshot_admin import RequestSnapshotAdmin
 from .request_number_counter_admin import RequestNumberCounterAdmin
+from .request_goods_item_admin import RequestGoodsItemAdmin

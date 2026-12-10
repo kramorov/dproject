@@ -10,6 +10,7 @@ from __future__ import annotations
 from django.utils import timezone
 
 from assemblies.models import AssemblyRequirements
+from assemblies.services.snapshot import build_assembly_snapshot
 
 TERMINAL_STATUSES = ("selected", "skipped")
 
@@ -35,10 +36,12 @@ def fixate(assembly: AssemblyRequirements, *, user=None, comment: str = "") -> A
     assembly.fixed_at = timezone.now()
     assembly.fixed_by = user
     assembly.fixation_comment = comment
+    # Полный снимок результата на момент закрепления.
+    assembly.snapshot = build_assembly_snapshot(assembly)
     assembly.save(
         update_fields=[
             "status", "revision", "fixed_at", "fixed_by",
-            "fixation_comment", "updated_at",
+            "fixation_comment", "snapshot", "updated_at",
         ]
     )
     return assembly

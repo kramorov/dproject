@@ -49,13 +49,15 @@
         <button @click="doFork(false)">Fork (состав)</button>
         <button @click="doFork(true)">Fork (новая версия требований)</button>
         <button @click="doFixate">Закрепить (fixate)</button>
+        <button @click="doQuotation">🖨 Распечатать КП</button>
+        <button @click="doToCart">🛒 В корзину (товары)</button>
         <button class="ghost" @click="doExpand">Переразвернуть</button>
       </div>
 
       <h3>Компоненты</h3>
       <table class="list">
         <thead>
-          <tr><th>Вкл</th><th>Тип</th><th>Статус</th><th>SKU</th><th>path</th></tr>
+          <tr><th>Вкл</th><th>Тип</th><th>Статус</th><th>SKU</th><th>Кол-во</th><th>path</th></tr>
         </thead>
         <tbody>
           <tr v-for="c in flatComponents" :key="c.id">
@@ -63,6 +65,7 @@
             <td :style="{paddingLeft: (c.level * 14) + 'px'}">{{ c.equipment_type_code || '?' }}</td>
             <td><span class="badge" :class="c.status">{{ c.status }}</span></td>
             <td>{{ c.selected_sku || '—' }}</td>
+            <td><input type="number" min="1" class="qty" v-model.number="c.quantity" @change="setQuantity(c)" /></td>
             <td>{{ c.path }}</td>
           </tr>
         </tbody>
@@ -177,6 +180,31 @@ async function toggleIncluded(c) {
   else if (c.status === 'skipped') c.status = 'pending'
   await assembliesApi.updateComponent(c.id, { included: c.included, status: c.status })
 }
+
+async function setQuantity(c) {
+  await assembliesApi.updateComponent(c.id, { quantity: c.quantity || 1 })
+}
+
+async function doQuotation() {
+  if (!current.value) return
+  const r = await assembliesApi.quotation(current.value.id)
+  const blobUrl = URL.createObjectURL(r.data)
+  const a = document.createElement('a')
+  a.href = blobUrl
+  a.download = `assembly_${current.value.id}.docx`
+  a.click()
+  URL.revokeObjectURL(blobUrl)
+}
+
+async function doToCart() {
+  if (!current.value) return
+  try {
+    const r = await assembliesApi.toCart(current.value.id)
+    alert(`Добавлено в корзину: ${r.data.cart_id} (${r.data.lines_added} позиций)`)
+  } catch (e) {
+    alert(e.response?.data?.error || 'Ошибка добавления в корзину')
+  }
+}
 </script>
 
 <style scoped>
@@ -189,6 +217,7 @@ h1{margin:0 0 12px;font-size:24px}
 .list{width:100%;border-collapse:collapse;font-size:14px}
 .list th,.list td{border:1px solid #e5e7eb;padding:6px 10px;text-align:left}
 .list th{background:#f9fafb}
+.qty{width:60px;padding:3px 6px;border:1px solid #d1d5db;border-radius:4px}
 .badge{padding:2px 8px;border-radius:10px;font-size:12px}
 .badge.draft{background:#fef3c7;color:#92400e}
 .badge.fixed{background:#dcfce7;color:#166534}

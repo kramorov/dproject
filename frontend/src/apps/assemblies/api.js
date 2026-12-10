@@ -11,6 +11,9 @@ export default {
   fork(id, data = {}) { return api.post(`${B}/${id}/fork/`, data) },
   fixate(id, data = {}) { return api.post(`${B}/${id}/fixate/`, data) },
   bom(id) { return api.get(`${B}/${id}/bom/`) },
+  toCart(id, data = {}) { return api.post(`${B}/${id}/to-cart/`, data) },
+  quotation(id) { return api.get(`${B}/${id}/quotation/`, { responseType: 'blob' }) },
+  quotationUrl(id) { return `${B}/${id}/quotation/` },
 
   // Компоненты
   updateComponent(id, data) { return api.patch(`/configurator/components/${id}/requirements/`, data) },

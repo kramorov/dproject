@@ -1,8 +1,9 @@
 # ASSY — Сборки и заказы клиентов
 
-> Снапшот: 2026-08-13
-> Статус: модель зафиксирована (кардинальность, две линии версионирования, fork)
-> Связано: [`configurator.md`](configurator.md), [`ai-assistant.md`](ai-assistant.md)
+> Снапшот: 2026-12-10
+> Статус: каркас модели и сервисы реализованы (app `assemblies` + API `configurator`).
+> Открытый вопрос — **механизм сохранения сборки** (см. раздел «Сохранение сборки»).
+> Связано: [`configurator.md`](configurator.md), [`composite-selection.md`](composite-selection.md), [`ai-assistant.md`](ai-assistant.md)
 
 ## Назначение
 
@@ -13,6 +14,25 @@
 3. **Заказ клиента** — позиции, версии, жизненный цикл (бизнес-процесс).
 
 Оборудование бывает **базовым** (ФР, привод, БКВ, кабельный ввод, редуктор, соленоид, фитинг — продаётся как есть) и **составным** (пневмопривод-комплект, ФР+МК, привод+позиционер — собирается из базовых типов). На запрос клиента система отвечает **сборкой**: структурой из типов оборудования и конкретными позициями из БД, подходящими под требования.
+
+---
+
+## Текущее состояние (2026-12-10)
+
+Модель и сервисы, описанные ниже, **уже реализованы**:
+
+- Приложение **`assemblies`** с моделями `AssemblyRequirements` + `ComponentRequirement` (дерево, `selected_sku`, жизненный цикл `draft/fixed`).
+- Сервисы: `fork_assembly()` (глубокое копирование), `fixate()` (закрепление с guard'ом), `materialize_mbom()`, `validate_requirements()`, `get_current_assembly()` / `get_assembly_chain()`.
+- API в **`configurator/api/views.py`**:
+  - сборки: `POST/GET /assemblies/`, `GET/PATCH /assemblies/{id}/`, `POST .../expand/`, `POST .../fork/`, `POST .../fixate/`, `GET .../bom/`;
+  - компоненты: `GET/PATCH /components/{id}/requirements/`, `POST .../filter/`, `POST .../select/`;
+  - схема требований: `GET /equipment-types/{id}/filter-schema/`.
+- **Каскад** (`configurator/services/cascade.py`): `DerivationRule` (теперь с полноценным условием `when`, источником `global/own` и мульти-назначениями `assignments`), `FittingPattern`, `AccessorySlot` (разворачивание аксессуаров из модели распределителя — порты/отверстия КВ).
+- **`ComponentRequirement.accessory_meta`** — метаданные производных аксессуаров (`kind=slot|port|cable_gland`, `role`, `purpose`, `thread_*`).
+
+Фронт комплексного подбора — `/selector/complex` (`ComplexSelectionPage.vue`): создаёт draft, разворачивает дерево, ведёт walkthrough, показывает BOM по завершении.
+
+Что из прежнего плана **ещё не сделано** — см. раздел «Осталось».
 
 ---
 
@@ -27,14 +47,16 @@
 
 ### Компонент (ComponentRequirement)
 
-Один узел дерева сборки = **один тип оборудования** + его требования + результат подбора (выбранный SKU). Компоненты образуют дерево (`parent`), которое повторяет структуру `CompositionGroup`.
+Один узел дерева сборки = **один тип оборудования** + его требования + результат подбора (выбранный SKU). Компоненты образуют дерево (`parent`), которое повторяет структуру `CompositionGroup`. Производные аксессуары (порты/отверстия КВ распределителя) помечаются `accessory_meta` и не привязаны к `CompositionGroup` напрямую.
 
 ### Fork (клонирование)
 
-**Полное глубокое копирование** сборки (дерево + требования + выбранные позиции) в новую запись. Это НЕ дельта — каждая версия самодостаточна. Используется в двух случаях:
+**Полное глубокое копирование** сборки (дерево + требования + выбранные позиции) в новую запись. Это НЕ дельта — каждая версия самодостаточна. Используется:
 
 - из **типовой сборки** (шаблон → новый draft);
 - при **изменениях** (требований или состава).
+
+Реализовано: `assemblies/services/fork.py::fork_assembly()`.
 
 ### Закрепление (fixate)
 
@@ -42,21 +64,24 @@
 
 **Guard:** `fixate()` допустим только когда у **всех** узлов терминальный статус — `selected` или `skipped`. Остались `pending / requirements_filled / filtered` → отклоняется с сообщением.
 
+Реализовано: `assemblies/services/fixate.py::fixate()`.
+
 ### Включение компонента (`included`)
 
-CompositionGroup описывает **все возможные** компоненты (в т.ч. составные), но не все нужны пользователю. `ComponentRequirement.included` фиксирует решение «нужен / не нужен», принятое при заполнении требований:
+CompositionGroup описывает **все возможные** компоненты, но не все нужны пользователю. `ComponentRequirement.included` фиксирует решение «нужен / не нужен»:
 
 - `required`-группы → `included=True` принудительно;
 - `optional` / `xor` → решение пользователя/AI;
 - составной узел с `included=False` исключает всё своё поддерево.
 
 `status` — следствие:
+
 - `included=False` → `skipped` (терминальное «осознанно не нужен»);
 - `included=True` → `pending → requirements_filled → filtered → selected`.
 
 ### Две линии версионирования
 
-Требования и состав — это **две разные линии**, и они форкаются **независимо**:
+Требования и состав — **две разные линии**, форкаются **независимо**:
 
 - **Требования** — таймлайн версий позиции (`ClientRequestItem.parent_version`).
 - **Состав** — линия сборок **под каждой версией требований** (`AssemblyRequirements.parent_assembly`).
@@ -71,28 +96,26 @@ CompositionGroup описывает **все возможные** компоне
                              A3
 ```
 
-Правила линии состава:
+Правила линии состава (реализованы в `fork_assembly`):
 
-- **Изменились требования** → форк требований (`R2.parent_version = R1`) + копия сборки (`A4`), привязанная к новым требованиям (`A4.requirement_version = R2`), **`parent_assembly = null`**. Непрерывность даёт цепочка требований `R2 → R1`, а не сборка.
-- **Состав изменился, требования те же** → форк сборки (`A2.parent_assembly = A1`), **`requirement_version = те же R1`**.
+- **Изменились требования** → форк требований (`R2.parent_version = R1`) + копия сборки (`A4`), `requirement_version = R2`, **`parent_assembly = null`**.
+- **Состав изменился, требования те же** → форк сборки (`A2.parent_assembly = A1`), `requirement_version = те же R1`.
 - **Правки в драфте** → без форка, мутируем на месте.
-
-То есть `parent_assembly` отвечает строго на вопрос «это следующая итерация состава **для тех же** требований». При смене требований составная линия обнуляется.
 
 ### Связь «сборка → требования» (направление)
 
-Основной связью является **`AssemblyRequirements.requirement_version` (сборка → требования)**, а не обратная `ClientRequestItem.assembly`. Отсюда честные отношения:
+Основная связь — **`AssemblyRequirements.requirement_version` (сборка → позиция запроса)**, а не обратная. Отсюда честные отношения:
 
-- **1 версия требований → N сборок** (её история состава);
+- **1 версия требований → N сборок** (история состава);
 - **1 сборка → 1 версия требований** (неизменяемо).
 
-Текущая сборка позиции выводится: драфт для этой `requirement_version`, а если его нет — последний `revision`.
+Текущая сборка позиции выводится сервисом `get_current_assembly()`: draft для этой `requirement_version`, а если его нет — последний `fixed`.
 
 ### Кардинальность и шаблоны
 
 - **Рабочая сборка** — привязана к одной версии требований (`requirement_version` не null).
-- **Шаблон (типовая сборка)** — `requirement_version = null`, `is_template = true`. Живёт в каталоге, ни к чему не привязан.
-- **Sharing («шарь, пока не изменили»)** — позиция ссылается на шаблон до первого изменения; изменение → `fork()` → своя рабочая сборка. То есть sharing реализуется через шаблоны, а не через общий `item.assembly`.
+- **Шаблон (типовая сборка)** — `requirement_version = null`, `is_template = true`.
+- **Sharing** — позиция ссылается на шаблон до первого изменения; изменение → `fork()` → своя рабочая сборка.
 
 ---
 
@@ -112,24 +135,18 @@ AssemblyRequirements (сборка)
  ├── revision: int
  ├── is_template: bool
  └─ 1:N ─► ComponentRequirement (дерево)
-              ├── equipment_type ─► EquipmentType
-              ├── included: bool (нужен/не нужен; False → skipped)
-              ├── requirements (own/effective/cascade, по ETP)
-              └── selected_sku ─► SKU   (базовый тип; composite = null, результат = поддерево)
+               ├── equipment_type ─► EquipmentType
+               ├── composition_group_node ─► CompositionGroup (null у производных аксессуаров)
+               ├── included: bool
+               ├── own_requirements / effective_requirements / cascade_params
+               ├── filter_results (кандидаты)
+               ├── selected_sku ─► SKU   (базовый тип; composite = null)
+               ├── selected_product_specs (снапшот характеристик)
+               ├── accessory_meta (kind=slot|port|cable_gland, role, purpose, thread_*)
+               └── status: pending | requirements_filled | filtered | selected | skipped
 ```
 
-Поля `AssemblyRequirements` (целевое состояние):
-
-```
-requirement_version  FK(ClientRequestItem)   # какие требования; null у шаблона
-parent_assembly      self-FK                 # состав-линия: только внутри одних требований
-status               draft | fixed
-revision             int, null               # None у draft; итерация состава ВНУТРИ одного requirement_version
-is_template          bool                    # fixed + опубликован как типовая сборка
-fixed_at / fixed_by / fixation_comment       # заполняются при fixate()
-composition_group / root_node / global_requirements
-components           дерево ComponentRequirement   # клонируется целиком в fork()
-```
+`ClientRequestItem.id` — `UUIDField`; `AssemblyRequirements.requirement_version` — FK на него.
 
 ---
 
@@ -137,161 +154,75 @@ components           дерево ComponentRequirement   # клонируетс�
 
 ### Сюжет 1. Новый запрос клиента → позиция → драфт-сборка
 
-1. Менеджер создаёт `ClientRequest` (клиент, текст запроса, дата).
-2. К запросу добавляется позиция `ClientRequestItem` (тип подбора, текст ОЛ).
-3. Для позиции создаётся `AssemblyRequirements` со `status=draft`, `requirement_version=<версия позиции>`, `revision=None`, `composition_group=<шаблон структуры>`.
-4. `expander` разворачивает `CompositionGroup` в дерево `ComponentRequirement` (со `status=pending`).
-
-**Результат в БД:** `ClientRequest → ClientRequestItem → (requirement_version) → AssemblyRequirements(draft) → дерево ComponentRequirement`.
+`ClientRequest → ClientRequestItem → AssemblyRequirements(draft) → дерево ComponentRequirement`.
+Создание драфта уже реализовано: `POST /api/configurator/assemblies/` (composition_group_id + name + global_requirements) → `expand_composition_group()`.
 
 ### Сюжет 2. Подбор «с нуля» (движок конфигуратора)
 
-1. Пользователь вводит требования (или AI извлекает их из текста) → `own_requirements` / `global_requirements`.
-2. `resolver` считает `effective_requirements` по приоритету `own > global > cascade`, типизирует значения по ETP.
-3. `filter_engine` ищет варианты по требованиям → `filter_results` (кандидаты).
-4. Пользователь выбирает продукт → `selected_sku = SKU`, `status=selected`.
-5. `cascade` применяет `DerivationRule`: параметры выбранного продукта пробрасываются в дочерние компоненты (например, `actuator.port_size → solenoid.connection_size`).
-
-**Результат:** дерево заполнено требованиями и выбранными SKU. Сборка всё ещё `draft`.
+`own/global → resolver → filter_engine → select → cascade (DerivationRule + FittingPattern + AccessorySlot)`. Реализовано; результат — draft.
 
 ### Сюжет 3. Использование типовой сборки (шаблон)
 
-1. В каталоге есть типовая сборка `is_template=True`, `requirement_version=null` (например, «ПП - комплект: привод + БКВ + фитинги»).
-2. Менеджер берёт её для новой позиции → `instantiate_from_template()`.
-3. Делается `fork()`: полная копия (дерево + требования + выбранные SKU) → новый `draft`, `requirement_version=<версия позиции>`, `parent_assembly=null`, `is_template=False`.
-4. Позиция (через `requirement_version`) ссылается на новый draft.
+`fork(template)` → новый draft. Реализовано через `fork_assembly` + `POST .../fork/`.
 
-**Результат:** новая рабочая сборка, независимая от шаблона. Шаблон остаётся нетронутым.
+### Сюжет 4–5. Составной/несколько позиций
 
-### Сюжет 4. ФР как базовый тип vs «ФР + монтажный комплект» в составе
+Покрываются структурой CompositionGroup и кардинальностью «рабочая сборка = одна версия требований».
 
-- **Продажа отдельно**: позиция «фильтр-регулятор» — сборка с одной группой `required: [ФР]` (или вообще без сборки, если это просто базовый SKU).
-- **В составе сборки**: группа `CompositionGroup` `required: [ФР, монтажный комплект]`. Большие сборки подключают её через `references` (ссылку на группу), а не дублируют.
+### Сюжет 6. Закрепление сборки
 
-Гибкость достигается на уровне **структуры (CompositionGroup)**, а не кардинальности: один и тот же тип ФР — то самостоятельный узел, то часть обязательной подсборки.
-
-### Сюжет 5. Несколько одинаковых приводов в одной заявке
-
-1. Клиент просит 3 одинаковых привода.
-2. Создаётся **3 позиции** (`ClientRequestItem`), а не одна общая сборка.
-3. Каждая позиция получает **свою сборку** (или это 3 базовых SKU, если сборка не нужна).
-4. До первого изменения все три могут ссылаться на одну типовую сборку (`is_template=True`). Первое изменение в любой → `fork()` → своя рабочая сборка, привязанная к своей версии требований.
-
-**Правило:** рабочая сборка = одна версия требований; sharing возможен только через шаблон до момента изменения.
-
-### Сюжет 6. Закрепление сборки (КП / счёт / в работу)
-
-1. Работа над составом закончена, draft полностью заполнен.
-2. Событие «сделали КП / счёт / пошло в работу» вызывает `fixate(draft)`.
-3. `status=draft → fixed`, присваивается `revision` (итерация состава внутри текущей версии требований), заполняются `fixed_at / fixed_by / fixation_comment`.
-4. Сборка становится immutable: `fixed`.
-
-**Результат:** `R1 → A1(fixed, rev 1)`.
+`POST /api/configurator/assemblies/{id}/fixate/` → `draft → fixed`, `revision`, `fixed_at/fixed_by/fixation_comment`.
 
 ### Сюжет 7. Уточнение клиента (изменения)
 
-**7а. Изменились требования (→ почти всегда меняется состав):**
+`fork_assembly(for_requirements_change=...)` + `new_requirement_version`.
 
-1. Пришли уточнения → пишем текст пользователя (в версию позиции: `request_line_text`, `change_comment`).
-2. Форк требований: новая `ClientRequestItem` `version+1`, `is_current=True`, `parent_version=старая`.
-3. Копия сборки: `fork(A1)` → новый draft, `requirement_version=новая версия`, **`parent_assembly=null`**.
-4. Работаем в новом draft; он остаётся draft до закрепления.
-5. `fixate(draft)` → `fixed` (rev 1 под новой версией требований).
+### Сюжет 8. Публикация типовой сборки + MBOM
 
-**Результат:** `R1 → A1`, `R2 → A4` (A4 без `parent_assembly`; непрерывность через `R2 → R1`).
-
-**7б. Состав изменился, требования те же (например, компонент стал недоступен):**
-
-1. `fork(A1)` → новый draft, `requirement_version=та же R1`, **`parent_assembly=A1`**.
-2. Вносим замену компонента, выбираем новый SKU.
-3. `fixate(draft)` → `fixed` (rev 2 под R1).
-
-**Результат:** `R1 → A1 → A2` (состав-линия под одними требованиями).
-
-### Сюжет 8. Публикация типовой сборки в каталог
-
-1. Готовая и закреплённая сборка (`fixed`) объявляется типовой: `is_template=True`, `requirement_version` снимается (null).
-2. Создаётся каталожная запись в `sku`: `SKU` (артикул, цена, картинка, публикация) со ссылкой-источником на сборку.
-3. Состав типовой сборки фиксируется как `MBOM` (`MBOMItem` по `CompositionGroup`/`EquipmentType` со ссылками на `SKU`).
-4. Другие позиции используют эту типовую сборку через `instantiate_from_template()`.
-
-**Результат:** «типовая сборка» = `AssemblyRequirements(is_template=True)` + `SKU` (каталог) + `MBOM` (состав). Каталожные метаданные живут в `sku`, а не в рабочей сборке.
-
-### Сюжет 9. Просмотр истории и «откат»
-
-1. Требования: цепочка `R1 → R2 → …` через `parent_version`.
-2. Состав под каждой версией: цепочка `A1 → A2 → …` через `parent_assembly`.
-3. «Откат» = создать новый draft форком из нужного исторического `A` (например, вернуться к A1, отбросив A2).
-
-**Результат:** в любой момент восстанавливается «какой состав соответствовал требованиям версии N» и «как менялся состав под одной версией». Откат — это fork из исторического fixed, а не удаление/переписывание.
+`is_template=True` + `materialize_mbom(fixed)` → `SKU` + `MBOMItem`. Сервис MBOM готов (`assemblies/services/mbom.py`), склейка с `SKU`-каталогом — частично.
 
 ---
 
-## Правила форка и закрепления (инварианты)
+## Сохранение сборки (design)
 
-1. **`fixate(draft)`** — смена статуса той же записи, без копии. Событие: «КП / счёт / в работу». **Guard:** все узлы в терминальном статусе (`selected`/`skipped`).
-2. **`fork(source)`** — глубокое копирование (дерево + требования + выбор) → новый `draft`. Копируется и выбор (вариант А — готовая reference-BOM).
-3. **Требования изменились** → форк требований + копия сборки: `requirement_version=новая`, `parent_assembly=null`.
-4. **Состав изменился, требования те же** → форк сборки: `requirement_version=та же`, `parent_assembly=предыдущая`.
-5. **Правки драфта** → без форка, мутируем на месте.
-6. Draft — единственный mutable объект; фиксация делает снимок immutable, дальнейшие правки — только через fork.
-7. Полные снапшоты, **не дельты**: каждая версия самодостаточна; diff считается постфактум.
+Сборка уже **персистируется сразу**: `POST /assemblies/` создаёт draft, каждый PATCH/POST мутирует его на месте. «Сохранить» в системе — это два явных действия плюс связка с заявкой:
 
----
+### 1. Привязка к позиции запроса (новое)
 
-## Выбранный продукт: базовый vs составной (SKU)
+Сейчас draft создаётся «анонимно» — `requirement_version` не выставляется через API. Предлагается:
 
-- **Базовый тип** (ФР, привод, БКВ, редуктор, соленоид, фитинг, кабельный ввод) → `ComponentRequirement.selected_sku = FK(SKU)`. Модель продукта однозначно определяется `equipment_type`; произвольный GenericFK не нужен.
-- **Составной тип** (пневмопривод-комплект, ФР+МК) → `selected_sku = null`. Его «продукт» — это разрешённое поддерево (дети со своими выбранными SKU). Если составной узел сам является каталожной позицией — он получает собственный `SKU` + `MBOM` (Сюжет 8).
+- `POST /assemblies/` — принять опциональный `requirement_version_id` (UUID `ClientRequestItem`);
+- `PATCH /assemblies/{id}/` — разрешить `requirement_version_id` и `name` (перепривязка драфта к позиции);
+- сервис `get_current_assembly(requirement_version)` уже умеет находить «текущую» сборку позиции (draft → последний fixed).
 
-Ссылка на `SKU`, а не на сырую модель продукта, даёт:
-- ссылочную целостность (SKU — единый реестр номенклатуры);
-- единый путь к ценам (`price`), документам, MBOM;
-- «составной продукт» выражается так же, как базовый — через SKU + MBOM.
+Семантика: **рабочая сборка = одна версия требований**; перепривязка = смена позиции, а не форк (допустимо только для `draft`).
 
----
+### 2. Закрепление (уже есть)
 
-## Где хранятся требования и сборки (отдельное приложение `assemblies`)
+`POST /assemblies/{id}/fixate/` — snapshot результата как immutable. После `fixate` дальнейшие правки — только через `fork`.
 
-| Слой | Приложение | Модели |
-|------|-----------|--------|
-| Схема требований (какие параметры, как сравнивать) | `configurator` | `EquipmentTypeParameter`, `ParameterRule`, `DerivationRule`, `ParameterBinding`, `FittingPattern` |
-| Сборка + значения требований (результат подбора) | **`assemblies`** (новое) | `AssemblyRequirements`, `ComponentRequirement`, (EBOM) |
-| Номенклатура + MBOM (материализация для КП/счёта) | `sku` | `SKU`, `MBOM`, `MBOMItem` |
-| Заказ клиента (бизнес-процесс) | `client_requests` | `ClientRequest`, `ClientRequestItem`, `RequestSnapshot` |
+### 3. Снимок результата (новое, для портируемости/истории)
 
-Граф зависимостей (без циклов):
+Для КП/счёта и «отката» нужен **полный сериализованный снимок** дерева (а не только FK). Предлагается:
 
-```
-configurator (движок) ──► assemblies (результат) ──► client_requests (заказы)
-                                                    ──► sku (номенклатура, MBOM)
-                                                    ──► core, ai_assistant
-```
+- при `fixate()` писать `AssemblyRequirements.snapshot` (JSON): глобальные требования + плоское дерево компонентов (path, equipment_type, включённость, effective_requirements, selected_sku/code, accessory_meta, status);
+- альтернатива — достроить существующий `client_requests.RequestSnapshot.snapshot_data` (сейчас поля `requirements`/`selection` — заглушки `None`), связав его с `requirement_version`.
 
-- `assemblies` — домен результата, мост «результат ↔ заказ ↔ номенклатура» (`requirement_version` → заказ, `selected_sku` → sku).
-- `configurator` тянет только `assemblies` (производит/читает их) — движок не зависит от заказов напрямую.
-- `client_requests` не тянет ни `configurator`, ни `assemblies` (находит сборку через reverse `requirement_version`).
+Правило источника истины: FK-модель (`ComponentRequirement`) — правда; snapshot — производная копия, не редактируется отдельно (как MBOM от fixed).
 
-## Сборка, EBOM, MBOM — три уровня
+### 4. Возобновление черновика
 
-- **Assembly** (рабочая сборка, draft/fixed) — инженерный подбор, источник истины в процессе.
-- **MBOM** = **материализация `fixed`-сборки через `SKU`** — закреплённый вариант в номенклатуре, чтобы сборка входила в КП/счёт единообразно. **Порождается только из `fixed`-сборки** (обход дерева, `selected_sku` → `MBOMItem.sku`), не редактируется отдельно.
-- **EBOM** = **зонтик над несколькими сборками** — инженерный роллап по проекту/заявке (несколько позиций → несколько сборок → один EBOM). Пока не смоделирован — отдельный шаг.
+`GET /assemblies/` уже отдаёт список (фильтры `status`, `is_template`). Фронту не хватает экрана «Мои сборки»: выбрать draft → продолжить, выбрать fixed → посмотреть/скопировать.
 
-MBOM — производная от fixed, а не вторая правда: рассинхрон исключён по построению.
+**Предлагаемый порядок реализации:** 1 (привязка к позиции) → 4 (список/возобновление во фронте) → 3 (снимок при fixate). Пункт 2 уже готов.
 
 ---
 
-## Открытые вопросы / следующие шаги
+## Осталось
 
-Подробный пошаговый план — в [`EXECUTION_PLAN.md`](EXECUTION_PLAN.md). Ключевые пункты:
-
-1. Новое приложение `assemblies`; перенос `AssemblyRequirements` + `ComponentRequirement`.
-2. Миграция связи `ClientRequestItem.assembly` → `AssemblyRequirements.requirement_version`.
-3. Поля `AssemblyRequirements`: `status`, `revision`, `parent_assembly`, `is_template`, `fixed_*`; `ComponentRequirement.included`, `selected_sku`.
-4. Сервисы `fork()` / `fixate()` + ETP-валидация требований.
-5. Зачистка deprecated: `PropagationRule`, `ParameterSource`, `EquipmentType.source`, старые `*Requirement`-формы.
-6. MBOM — деривация из fixed; EBOM — зонтик (модель).
-7. Frontend CRUD для всех моделей (Vue, не админка Django).
-8. `RequestSnapshot` — полная сериализация сборки.
-9. (Опционально) `copied_from` (self-FK) на сборке — точный provenance при смене требований.
+1. **Привязка к позиции**: `requirement_version_id` в create/patch API (см. «Сохранение сборки»).
+2. **Снимок при fixate** (`AssemblyRequirements.snapshot` или достройка `RequestSnapshot`).
+3. **Фронт «Мои сборки»**: список draft/fixed, возобновление, копирование из fixed.
+4. **EBOM** — зонтик над несколькими сборками (не смоделирован; `materialize_mbom` покрывает MBOM от одной fixed).
+5. **Зачистка deprecated** (если остались): старые `PropagationRule`/`ParameterSource` — проверить перед удалением.
+6. **Сквозная сверка** комплексного подбора с desktop-приложением.

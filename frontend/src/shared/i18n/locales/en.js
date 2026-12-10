@@ -431,6 +431,7 @@ export default {
   'wizard.searchError': 'Search error: ',
 
   'menu.complexSelection': 'Complex equipment selection',
+  'menu.assembliesJournal': 'Assembly journal',
   'menu.paTorqueSelector': 'Pneumatic actuator torque selection',
   'menu.paConfigurator': 'Pneumatic actuator configurator',
   'menu.posiConfigurator': 'Positioner configurator',

@@ -5,11 +5,13 @@ from client_requests.models import (
     ClientRequest,
     ClientRequestItem,
     RequestItemType,
+    RequestGoodsItem,
 )
 from .serializers import (
     ClientRequestSerializer,
     ClientRequestItemSerializer,
     RequestItemTypeSerializer,
+    RequestGoodsItemSerializer,
 )
 
 
@@ -44,3 +46,13 @@ class RequestItemTypeViewSet(viewsets.ModelViewSet):
     permission_classes = [SystemObjectPermission]
     required_object = 'client_requests.admin'
     required_action = 'edit'
+
+
+class RequestGoodsItemViewSet(viewsets.ModelViewSet):
+    """CRUD для RequestGoodsItem (товары заявки)."""
+    queryset = RequestGoodsItem.objects.select_related('sku').order_by('position', 'id')
+    serializer_class = RequestGoodsItemSerializer
+    permission_classes = [SystemObjectPermission]
+    required_object = 'client_requests.admin'
+    required_action = 'edit'
+    filterset_fields = ['request']

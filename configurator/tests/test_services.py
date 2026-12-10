@@ -40,7 +40,7 @@ from configurator.services.filter_engine import (
     filter_by_requirements,
     select_product,
 )
-from configurator.services.cascade import cascade_after_select
+from configurator.services.cascade import cascade_after_select, resolve_derivation_params
 
 
 # ═══════════════════════════════════════════════════════════════════
@@ -578,3 +578,139 @@ class CascadeTest(unittest.TestCase):
             )
         finally:
             a.delete()
+
+
+# ═══════════════════════════════════════════════════════════════════
+# 6. DerivationRule: грамматика when + source_scope + assignments
+# ═══════════════════════════════════════════════════════════════════
+
+class DerivationRuleExtendedTest(unittest.TestCase):
+    """Расширение DerivationRule: when-условия, scope, мульти-назначения."""
+
+    def setUp(self):
+        self.lsb_et = EquipmentType.objects.get(code='lsb')
+        self.cg_et = EquipmentType.objects.get(code='cable-gland')
+        self._cleanup_rules = []
+
+    def tearDown(self):
+        for rule in self._cleanup_rules:
+            try:
+                rule.delete()
+            except Exception:
+                pass
+
+    def _rule(self, **kwargs):
+        kwargs.setdefault('code', f"ext-{len(self._cleanup_rules)}-{__import__('time').time()}")
+        kwargs.setdefault('is_active', True)
+        rule = DerivationRule.objects.create(**kwargs)
+        self._cleanup_rules.append(rule)
+        return rule
+
+    def _resolve(self, rule, product=None, global_=None, own=None):
+        return resolve_derivation_params(
+            source_type=self.lsb_et,
+            target_type=self.cg_et,
+            source_specs=product or {},
+            product_id=None,
+            global_specs=global_ or {},
+            own_specs=own or {},
+        )
+
+    def test_when_operator_gte(self):
+        rule = self._rule(
+            source_type=self.lsb_et, target_type=self.cg_et,
+            source_scope='own', source_product_field='flow',
+            target_param='tube_d',
+            condition={'field': 'own.flow', 'operator': 'gte', 'value': 50},
+        )
+        self.assertEqual(
+            self._resolve(rule, own={'flow': 100}), {'tube_d': 100},
+        )
+        self.assertEqual(
+            self._resolve(rule, own={'flow': 10}), {},
+        )
+
+    def test_when_operator_in_and_is_set(self):
+        rule = self._rule(
+            source_type=self.lsb_et, target_type=self.cg_et,
+            source_scope='global', source_product_field='ex_proof',
+            target_param='body_material',
+            condition={'field': 'global.ex_proof', 'operator': 'is_set'},
+        )
+        self.assertEqual(
+            self._resolve(rule, global_={'ex_proof': 'Exd'}),
+            {'body_material': 'Exd'},
+        )
+        self.assertEqual(self._resolve(rule, global_={}), {})
+
+    def test_when_composite_all_any(self):
+        rule = self._rule(
+            source_type=self.lsb_et, target_type=self.cg_et,
+            source_scope='own', source_product_field='x',
+            target_param='y',
+            condition={
+                'all': [
+                    {'field': 'own.a', 'operator': 'exact', 'value': 1},
+                ],
+                'any': [
+                    {'field': 'global.b', 'operator': 'exact', 'value': 'Y'},
+                    {'field': 'global.c', 'operator': 'exact', 'value': 'Z'},
+                ],
+            },
+        )
+        self.assertEqual(
+            self._resolve(rule, own={'a': 1, 'x': 'V'}, global_={'b': 'Y'}),
+            {'y': 'V'},
+        )
+        self.assertEqual(
+            self._resolve(rule, own={'a': 2, 'x': 'V'}, global_={'b': 'Y'}),
+            {},
+        )
+
+    def test_source_scope_own(self):
+        rule = self._rule(
+            source_type=self.lsb_et, target_type=self.cg_et,
+            source_scope='own', source_product_field='kv',
+            target_param='kv_min',
+        )
+        self.assertEqual(self._resolve(rule, own={'kv': 12.5}), {'kv_min': 12.5})
+        # scope=own игнорирует product-поля
+        self.assertEqual(self._resolve(rule, product={'kv': 99}), {})
+
+    def test_assignments_multi_target(self):
+        rule = self._rule(
+            source_type=self.lsb_et, target_type=self.cg_et,
+            source_scope='own', source_product_field='x',
+            assignments={
+                'a': {'source': 'x'},
+                'b': {'source': 'y', 'map': {'1': 'one'}},
+            },
+        )
+        self.assertEqual(
+            self._resolve(rule, own={'x': 'X', 'y': '1'}),
+            {'a': 'X', 'b': 'one'},
+        )
+
+    def test_assignment_function(self):
+        rule = self._rule(
+            source_type=self.lsb_et, target_type=self.cg_et,
+            source_scope='own', source_product_field='code',
+            assignments={'code_upper': {'function': 'upper'}},
+        )
+        self.assertEqual(
+            self._resolve(rule, own={'code': 'abc'}),
+            {'code_upper': 'ABC'},
+        )
+
+    def test_backward_compat_single_target(self):
+        # Одиночное target_param + transform работает как раньше
+        rule = self._rule(
+            source_type=self.lsb_et, target_type=self.cg_et,
+            source_scope='product', source_product_field='name',
+            target_param='thread_size',
+            transform={'map': {'G1/4': '1/4'}},
+        )
+        self.assertEqual(
+            self._resolve(rule, product={'name': 'G1/4'}),
+            {'thread_size': '1/4'},
+        )

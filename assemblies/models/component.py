@@ -54,6 +54,25 @@ class ComponentRequirement(models.Model):
         help_text="Нужен ли узел в сборке (False → status=skipped)",
     )
 
+    # ── Количество (для таблицы товаров / КП) ──
+    quantity = models.PositiveIntegerField(
+        default=1,
+        help_text="Количество позиций этого узла в сборке (для КП/заявки)",
+    )
+
+    # ── Вложенная сборка (модульность) ──
+    assembly_ref = models.ForeignKey(
+        "AssemblyRequirements",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="component_refs",
+        help_text=(
+            "Вложенная сборка-модуль: этот узел = инстанс другой (типовой) "
+            "сборки. Её дерево разворачивается при expand/snapshot/MBOM."
+        ),
+    )
+
     # ── Требования ──
     own_requirements = models.JSONField(default=dict, blank=True)
     effective_requirements = models.JSONField(default=dict, blank=True)
