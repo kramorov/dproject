@@ -18,6 +18,7 @@ API endpoints для Configurator.
 
 Схема:
     GET    /api/configurator/equipment-types/{id}/filter-schema/
+    GET    /api/configurator/derivation-options/?source_type=&target_type=
 """
 from rest_framework.views import APIView
 from rest_framework.response import Response
@@ -473,6 +474,44 @@ class ComponentSelectView(APIView):
 # ═══════════════════════════════════════════════════════════════════
 
 
+def _build_filter_schema_fields(et):
+    """Список полей требований для типа (FilterDefinition + PA-спецпуть).
+
+    Raises KeyError, если для equipment_type нет зарегистрированной модели.
+    """
+    from configurator.services.registry import get_product_model_class
+
+    model_class = get_product_model_class(et)
+
+    # ── Спец-путь для пневмопривода: поля из PA selector ──
+    if et.code == 'pneumatic-actuator':
+        return _get_pa_filter_schema(model_class)
+
+    # ── Каталожный FilterDefinition — единый источник правды ──
+    filter_defs = get_filter_definitions_for_model(model_class)
+
+    # Параметры, задаваемые глобально (Exd/климат) — не дублируем их
+    # в форме отдельного компонента.
+    global_only = {'exd_id', 'climate', 'work_temp_min', 'work_temp_max'}
+
+    fields = []
+    for fd in filter_defs:
+        if fd.param_name in global_only:
+            continue
+        try:
+            options = fd.get_options(model_class)
+        except Exception:
+            options = []
+        fields.append({
+            'param_name': fd.param_name,
+            'label': fd.label,
+            'filter_type': getattr(fd.filter_type, 'value', fd.filter_type),
+            'data_source_type': getattr(fd.data_source_type, 'value', fd.data_source_type),
+            'options': options,
+        })
+    return fields
+
+
 class FilterSchemaView(APIView):
     """
     GET /api/configurator/equipment-types/{id}/filter-schema/
@@ -487,53 +526,109 @@ class FilterSchemaView(APIView):
     def get(self, request, pk):
         et = get_object_or_404(EquipmentType, pk=pk, is_active=True)
 
-        from configurator.services.registry import get_product_model_class
-
         try:
-            model_class = get_product_model_class(et)
+            fields = _build_filter_schema_fields(et)
         except KeyError:
             return Response(
                 {'error': f'No product model registered for equipment_type "{et.code}"'},
                 status=status.HTTP_404_NOT_FOUND,
             )
 
-        # ── Спец-путь для пневмопривода: поля из PA selector ──
-        if et.code == 'pneumatic-actuator':
-            pa_fields = _get_pa_filter_schema(model_class)
-            return Response({
-                'equipment_type': et.code,
-                'equipment_type_name': et.name,
-                'fields': pa_fields,
-            })
-
-        # ── Каталожный FilterDefinition — единый источник правды ──
-        filter_defs = get_filter_definitions_for_model(model_class)
-
-        # Параметры, задаваемые глобально (Exd/климат) — не дублируем их
-        # в форме отдельного компонента.
-        global_only = {'exd_id', 'climate', 'work_temp_min', 'work_temp_max'}
-
-        fields = []
-        for fd in filter_defs:
-            if fd.param_name in global_only:
-                continue
-            try:
-                options = fd.get_options(model_class)
-            except Exception:
-                options = []
-            fields.append({
-                'param_name': fd.param_name,
-                'label': fd.label,
-                'filter_type': fd.filter_type.value,
-                'data_source_type': fd.data_source_type.value,
-                'options': options,
-            })
-
         return Response({
             'equipment_type': et.code,
             'equipment_type_name': et.name,
             'fields': fields,
         })
+
+
+class DerivationOptionsView(APIView):
+    """
+    GET /api/configurator/derivation-options/?source_type=<id>&target_type=<id>
+
+    Строгие опции селекторов для DerivationRule:
+      - source.product_fields — поля модели-источника, участвующие в фильтрах
+        (FilterDefinition.model_field; scope=product);
+      - source.own_params      — параметры собственных требований источника (scope=own);
+      - source.global_params   — ключи глобальных требований сборки (scope=global);
+      - target_params          — параметры требований приёмника (target_param).
+    """
+    permission_classes = [AllowAny]
+
+    def get(self, request):
+        source_type_id = request.query_params.get('source_type')
+        target_type_id = request.query_params.get('target_type')
+
+        payload = {
+            'source': {
+                'product_fields': [],
+                'own_params': [],
+                'global_params': self._global_params(),
+            },
+            'target_params': [],
+        }
+
+        if source_type_id:
+            et_src = EquipmentType.objects.filter(id=source_type_id, is_active=True).first()
+            if et_src:
+                payload['source']['product_fields'] = self._product_fields(et_src)
+                payload['source']['own_params'] = self._param_options(et_src)
+
+        if target_type_id:
+            et_tgt = EquipmentType.objects.filter(id=target_type_id, is_active=True).first()
+            if et_tgt:
+                payload['target_params'] = self._param_options(et_tgt)
+
+        return Response(payload)
+
+    def _param_options(self, et):
+        try:
+            fields = _build_filter_schema_fields(et)
+        except KeyError:
+            return []
+        return [
+            {'value': f.get('param_name'), 'label': f.get('label') or f.get('param_name')}
+            for f in fields if f.get('param_name')
+        ]
+
+    def _product_fields(self, et):
+        """Поля модели-источника, участвующие в фильтрах (FilterDefinition.model_field).
+
+        Строгий селектор «Field» ограничиваем только полями, реально
+        используемыми при подборе модели — они и есть допустимые значения
+        для проброса по каскаду.
+        """
+        from configurator.services.registry import get_product_model_class
+        try:
+            model_class = get_product_model_class(et)
+        except KeyError:
+            return []
+
+        if et.code == 'pneumatic-actuator':
+            raw = _get_pa_filter_schema(model_class)
+            opts = [{'value': f.get('model_field'), 'label': f.get('label') or f.get('model_field')} for f in raw]
+        else:
+            opts = [
+                {'value': fd.model_field, 'label': fd.label or fd.model_field}
+                for fd in get_filter_definitions_for_model(model_class)
+            ]
+
+        seen = set()
+        out = []
+        for o in opts:
+            value = (o.get('value') or '').strip()
+            if not value or value in seen:
+                continue
+            seen.add(value)
+            out.append({'value': value, 'label': o.get('label') or value})
+        return out
+
+    def _global_params(self):
+        return [
+            {'value': 'exd', 'label': 'Взрывозащита'},
+            {'value': 'temp_min', 'label': 'Мин. температура'},
+            {'value': 'temp_max', 'label': 'Макс. температура'},
+            {'value': 'pressure', 'label': 'Давление'},
+        ]
 
 
 # ── PA filter schema helper ──

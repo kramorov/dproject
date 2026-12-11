@@ -77,11 +77,11 @@ class DirectionValveAdmin(AdminStructuredDataMixinCopyMixin, AdminCopyMixin, adm
     form = DirectionValveForm
     actions = ['copy_selected_objects']
     list_display = ['id',
-        'code', 'image_gallery', 'exd_option', 'pneumatic_connection', 'model_line', 'function',
+        'code', 'weight', 'exd_option', 'pneumatic_connection', 'model_line', 'function',
         'power_supply', 'work_temp_min', 'ip',
         'body_material', 'solenoid_body_material', 'sorting_order',
     ]
-    list_editable = ['sorting_order', 'image_gallery', 'code']
+    list_editable = ['sorting_order', 'weight', 'code']
     list_select_related = [
         'model_line', 'function', 'actuation', 'power_supply', 'brand',
         'ip', 'exd_option', 'body_material', 'solenoid_body_material',

@@ -111,12 +111,15 @@ EquipmentTypeParameter
 ```
 DerivationRule
 ├── source_type → EquipmentType
-├── source_product_field: str
+├── source_scope: product | global | own   # где читается source_product_field
+├── source_product_field: str              # для product — model_field фильтра
 ├── target_type → EquipmentType
-├── target_param: str
-├── transform: JSON | null
-├── condition: JSON | null
-└── priority: int
+├── target_param: str                      # одиночное назначение (игнор. при assignments)
+├── transform: JSON | null                 # одиночный map/function (совместимость)
+├── assignments: JSON | null               # мульти-назначение {param: value_spec}
+├── condition: JSON | null                 # грамматика when (exact/gte/... + all/any)
+├── priority: int
+└── is_active: bool
 ```
 
 ### ParameterRule + ParameterBinding
@@ -166,6 +169,7 @@ POST   /api/configurator/components/{id}/filter/
 POST   /api/configurator/components/{id}/select/
 
 GET    /api/configurator/equipment-types/{id}/filter-schema/
+GET    /api/configurator/derivation-options/?source_type=ID&target_type=ID
 GET    /api/configurator/admin/equipment-type-parameters/schema/?equipment_type=ID&variant=ai|configurator
 
 # Admin CRUD
@@ -178,7 +182,8 @@ GET    /api/configurator/admin/equipment-type-parameters/schema/?equipment_type=
 ## Статус
 
 - ✅ `EquipmentTypeParameter` — 34 записи, три секции (каталог, AI, UI)
-- ✅ `DerivationRule` — модель готова
+- ✅ `DerivationRule` — модель готова; на фронте `/admin/pipeline-config` строгие селекторы Field/Param + структурный редактор assignments
+- ✅ `/api/configurator/derivation-options/` — опции селекторов (product_fields = поля из FilterDefinition, own/global/target)
 - ✅ `ParameterRule` + `ParameterBinding` — модель готова
 - ✅ `resolver.py` — own > global > cascade
 - ✅ `filter_engine.py` — ParameterRule + PA selector delegation

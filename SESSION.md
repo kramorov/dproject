@@ -576,4 +576,46 @@ goods/MBOM/КП) как Chief Engineer. Исправлено 6 дефектов;
   configurator/api/{views,serializers}.py, cart/models/cart_item.py, cart/migrations/0005,
   db.sqlite3 (+ весь бэклог прошлых сессий: configurator/*, commercial/*, frontend/*, assy.md и т.д.).
 
+---
+
+# SESSION — 2026-12-11 (строгие селекторы DerivationRule на фронте)
+
+Канон данных — `db.sqlite3`. Фронт настройки правил — `/admin/pipeline-config`
+(`PipelineConfigPage.vue`), вкладка «Derivation Rules».
+
+## Сделано
+
+- **Доступ к странице**: маршрут `/admin/pipeline-config` требует оба права
+  `ai.pipelines` + `configurator.rules` (гард поддерживает `meta.objects`).
+- **Бэкенд**:
+  - `DerivationOptionsView` (`GET /configurator/derivation-options/`) — опции строгих
+    селекторов: `source.product_fields` (поля из `FilterDefinition.model_field`, для PA —
+    `_get_pa_filter_schema`), `source.own_params`, `source.global_params`
+    (`exd/temp_min/temp_max/pressure`), `target_params`.
+  - `FilterSchemaView` — поле-билдер вынесен в `_build_filter_schema_fields`.
+  - `EquipmentTypeParameterViewSet` + `filterset_fields=['equipment_type','is_active']`.
+  - `configurator/services/model_introspection.py` — интроспекция вынесена из корневого
+    `_introspect_model.py` (скрипт переведён на импорт из сервиса).
+- **Фронт** (вкладка Derivation Rules):
+  - Field/Param — строгие `<select>` из каталога (Field зависит от `source_scope`);
+    свободный ввод убран.
+  - Структурный редактор `assignments` (список «param → source/map/function»);
+    `transform` переносится в assignments при загрузке (не теряется).
+  - Сброс выбранных полей при смене source_type/source_scope/target_type.
+- **Решено**: 9 легаси-правил DerivationRule — мёртвые (не срабатывают ни в сборках,
+  ни в AI-дереве; типы electric-actuator/ea-posi/ea-int отсутствуют в реестре).
+  Удаление — за пользователем.
+
+## Проверено
+
+- `manage.py check` чисто; `py_compile` OK; `npm run build` OK.
+- Смоуки: filter-schema 200; derivation-options 200 (directional-valve 14 полей,
+  PA 10 полей, нерегистрированный тип — пустые списки без падения).
+
+## Незакоммичено (эта сессия)
+
+- configurator/api/{views,admin_views,urls}.py, configurator/services/model_introspection.py,
+  _introspect_model.py, frontend/src/pages/admin/PipelineConfigPage.vue,
+  frontend/src/router/index.js, configurator.md, session.md.
+
 

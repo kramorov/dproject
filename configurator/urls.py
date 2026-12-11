@@ -19,6 +19,7 @@ from configurator.api.views import (
     ComponentFilterView,
     ComponentSelectView,
     FilterSchemaView,
+    DerivationOptionsView,
 )
 from configurator.api.admin_views import (
     ParameterRuleViewSet,
@@ -53,6 +54,7 @@ urlpatterns = [
 
     # Schema
     path('equipment-types/<int:pk>/filter-schema/', FilterSchemaView.as_view(), name='configurator_filter_schema'),
+    path('derivation-options/', DerivationOptionsView.as_view(), name='configurator_derivation_options'),
 ]
 
 # ── Admin CRUD ──

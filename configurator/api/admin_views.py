@@ -78,6 +78,7 @@ class EquipmentTypeParameterViewSet(viewsets.ModelViewSet):
     required_object = 'configurator.rules'
     required_action = 'edit'
     search_fields = ['code', 'param_name', 'equipment_type__code', 'label']
+    filterset_fields = ['equipment_type', 'is_active']
 
     @action(detail=False, methods=['get'], url_path='schema')
     def schema(self, request):

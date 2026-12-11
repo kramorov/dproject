@@ -130,7 +130,7 @@ const routes = [
 
   // Администрирование — только для admin/staff
   { path: '/admin/customers', component: () => import('../pages/admin/CustomerAdminPage.vue'), meta: { title: 'Клиенты', object: 'admin.customers', action: 'edit' } },
-  { path: '/admin/pipeline-config', component: () => import('../pages/admin/PipelineConfigPage.vue'), meta: { title: 'Pipeline Config', object: 'ai.pipelines', action: 'edit' } },
+  { path: '/admin/pipeline-config', component: () => import('../pages/admin/PipelineConfigPage.vue'), meta: { title: 'Pipeline Config', objects: ['ai.pipelines', 'configurator.rules'], action: 'edit' } },
   { path: '/admin/skill-config', component: () => import('../pages/admin/SkillConfigPage.vue'), meta: { title: 'Skill Config', object: 'ai.skills', action: 'edit' } },
   { path: '/admin/wizard-config', component: () => import('../pages/admin/QuestionGraphAdmin.vue'), meta: { title: 'Мастер подбора', object: 'ai.wizard', action: 'edit' } },
   { path: '/admin/question-graph', component: () => import('../pages/admin/QuestionGraphAdmin.vue'), meta: { title: 'Граф вопросов-ответов', object: 'ai.question_graph', action: 'edit' } },
@@ -166,10 +166,10 @@ router.beforeEach((to) => {
 })
 
 router.beforeEach(async (to, from, next) => {
-  const requiredObject = to.meta.object
+  const requiredObjects = to.meta.objects || (to.meta.object ? [to.meta.object] : [])
   const requiredAction = to.meta.action || 'view'
   const requiredSection = to.meta.section
-  if (!requiredObject && !requiredSection) return next()
+  if (!requiredObjects.length && !requiredSection) return next()
 
   // Single permission load — shared with usePerms(), no double request
   try {
@@ -177,7 +177,7 @@ router.beforeEach(async (to, from, next) => {
     const { objectPerms, sectionPerms, systemGroups } = usePerms()
 
     if (systemGroups.value.includes('administrators')) return next()
-    if (requiredObject) {
+    for (const requiredObject of requiredObjects) {
       const allowed = objectPerms.value[requiredObject] || []
       if (!allowed.includes(requiredAction) && !allowed.includes('manage')) return next({ path: '/login', query: { next: to.fullPath } })
     }
