@@ -419,7 +419,7 @@ class CascadeTest(unittest.TestCase):
             source_product_field='name',
             target_type=self.cg_et,
             target_param='thread_size',
-            transform={'map': {'G1/4': '1/4'}},
+            transform_mode='map', transform_config={'G1/4': '1/4'},
         )
         parent = ComponentRequirement.objects.create(
             assembly=self.assembly, equipment_type=self.lsb_et,
@@ -486,6 +486,33 @@ class CascadeTest(unittest.TestCase):
         for s in slots:
             self.assertEqual(s.accessory_meta.get('kind'), 'slot')
             self.assertIn(s.accessory_meta.get('group_type'), ['required', 'optional'])
+
+    def test_accessory_thread_derivation(self):
+        from solenoid_valves.models import DirectionValve
+        dv = DirectionValve.objects.filter(
+            is_active=True, function__isnull=False,
+            pneumatic_connection_thread__isnull=False,
+        ).first()
+        if not dv:
+            self.skipTest("No DirectionValve with function + port thread in DB")
+
+        parent = self._make_dv_parent(dv)
+        select_product(parent, dv.id)
+        cascade_after_select(parent)
+
+        instances = self._instances_under(parent)
+        fitting = instances.filter(equipment_type__code='fitting-thread-pipe').first()
+        if fitting:
+            self.assertEqual(
+                fitting.cascade_params.get('thread_id'),
+                dv.pneumatic_connection_thread_id,
+            )
+            self.assertIn(fitting.cascade_params.get('pipe_diameter'), (8, 10))
+
+        gland = instances.filter(equipment_type__code='cable-gland').first()
+        if gland:
+            self.assertIn('thread_id', (gland.cascade_params or {}))
+            self.assertNotIn('pipe_diameter', (gland.cascade_params or {}))
 
     def test_accessory_structure_idempotent(self):
         from solenoid_valves.models import DirectionValve
@@ -678,16 +705,20 @@ class DerivationRuleExtendedTest(unittest.TestCase):
         self.assertEqual(self._resolve(rule, product={'kv': 99}), {})
 
     def test_assignments_multi_target(self):
-        rule = self._rule(
+        # Плоская форма: два правила вместо одного assignments-блоба.
+        self._rule(
             source_type=self.lsb_et, target_type=self.cg_et,
             source_scope='own', source_product_field='x',
-            assignments={
-                'a': {'source': 'x'},
-                'b': {'source': 'y', 'map': {'1': 'one'}},
-            },
+            target_param='a',
+        )
+        self._rule(
+            source_type=self.lsb_et, target_type=self.cg_et,
+            source_scope='own', source_product_field='y',
+            target_param='b',
+            transform_mode='map', transform_config={'1': 'one'},
         )
         self.assertEqual(
-            self._resolve(rule, own={'x': 'X', 'y': '1'}),
+            self._resolve(None, own={'x': 'X', 'y': '1'}),
             {'a': 'X', 'b': 'one'},
         )
 
@@ -695,20 +726,20 @@ class DerivationRuleExtendedTest(unittest.TestCase):
         rule = self._rule(
             source_type=self.lsb_et, target_type=self.cg_et,
             source_scope='own', source_product_field='code',
-            assignments={'code_upper': {'function': 'upper'}},
+            target_param='code_upper',
+            transform_mode='function', transform_config='upper',
         )
         self.assertEqual(
             self._resolve(rule, own={'code': 'abc'}),
             {'code_upper': 'ABC'},
         )
 
-    def test_backward_compat_single_target(self):
-        # Одиночное target_param + transform работает как раньше
+    def test_map_transform(self):
         rule = self._rule(
             source_type=self.lsb_et, target_type=self.cg_et,
             source_scope='product', source_product_field='name',
             target_param='thread_size',
-            transform={'map': {'G1/4': '1/4'}},
+            transform_mode='map', transform_config={'G1/4': '1/4'},
         )
         self.assertEqual(
             self._resolve(rule, product={'name': 'G1/4'}),

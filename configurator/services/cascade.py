@@ -88,19 +88,16 @@ def resolve_derivation_params(
         # Условие срабатывания (грамматика when)
         if rule.condition and not evaluate_condition(rule.condition, context):
             continue
+        if not rule.target_param:
+            continue
 
         source_dict = _scope_dict(
             rule.source_scope, source_specs, global_specs, own_specs,
         )
-        assignments = _build_assignments(rule)
-
-        for target_param, spec in assignments.items():
-            value = _resolve_source_value(
-                rule, spec, source_dict, source_type, product_id,
-            )
-            if value is None:
-                continue
-            params[target_param] = _apply_value_spec(value, spec, context)
+        value = _resolve_source_value(rule, source_dict, source_type, product_id)
+        if value is None:
+            continue
+        params[rule.target_param] = _apply_transform(rule, value, context)
 
     return params
 
@@ -124,10 +121,7 @@ def cascade_after_select(component: ComponentRequirement) -> dict:
     if not component.selected_sku_id or not component.equipment_type:
         return result
 
-    # ── 1. DerivationRule cascade ──
-    result['derived_params'] = _apply_derivation_rules(component)
-
-    # ── 2. FittingPattern ──
+    # ── 1. FittingPattern ──
     patterns = FittingPattern.objects.filter(
         applies_to=component.equipment_type,
         is_active=True,
@@ -136,30 +130,37 @@ def cascade_after_select(component: ComponentRequirement) -> dict:
     if patterns:
         result['fittings_created'] = _apply_fitting_patterns(component, patterns)
 
-    # ── 3. Accessory structure (get_ports / get_cable_gland_holes) ──
+    # ── 2. Accessory structure (get_ports / get_cable_gland_holes) ──
     result['accessories_created'] = _apply_accessory_structure(component)
+
+    # ── 3. DerivationRule cascade (после создания аксессуаров) ──
+    result['derived_params'] = _apply_derivation_rules(component)
 
     return result
 
 
 def _apply_derivation_rules(component: ComponentRequirement) -> dict[int, dict]:
     """
-    Применяет DerivationRule: для каждого дочернего компонента вычисляет
-    cascade_params через resolve_derivation_params.
+    Применяет DerivationRule ко всем потомкам component.
+
+    Источник — выбранный продукт component (родитель); приёмник — каждый
+    потомок соответствующего equipment_type. Рекурсивно: правила доходят и
+    до динамических аксессуаров (порты/отверстия), созданных
+    _apply_accessory_structure, — поэтому каскад запускается ПОСЛЕ разворота.
+
+    Инкрементальность: если производные параметры не изменились — выбор
+    потомка сохраняется; если изменились — выбор сбрасывается (переподбор).
     """
     source_specs = component.selected_product_specs or {}
     product_id = _sku_product_id(component.selected_sku)
+    if product_id is None:
+        product_id = (component.selected_product_specs or {}).get('id')
     assembly = component.assembly
     global_specs = assembly.global_requirements or {} if assembly else {}
     own_specs = component.own_requirements or {}
 
-    child_crs = assembly.components.filter(
-        parent=component,
-        status__in=['pending', 'requirements_filled'],
-    ).select_related('equipment_type')
-
     result = {}
-    for child in child_crs:
+    for child in _iter_descendants(component):
         if not child.equipment_type:
             continue
 
@@ -174,21 +175,52 @@ def _apply_derivation_rules(component: ComponentRequirement) -> dict[int, dict]:
         if not params:
             continue
 
-        child_cascade = child.cascade_params or {}
-        child_cascade.update(params)
-        child.cascade_params = child_cascade
-        child.save(update_fields=['cascade_params'])
+        _apply_child_cascade(child, params)
         result[child.id] = dict(params)
-
-        # Пересчитываем effective_requirements
-        resolve_effective_requirements(child)
 
     if result:
         logger.info(
-            "Derivation cascade: CR #%d → %d children",
+            "Derivation cascade: CR #%d → %d descendants",
             component.id, len(result),
         )
     return result
+
+
+def _iter_descendants(component: ComponentRequirement):
+    """Все потомки component (включая слоты и конкретные аксессуары)."""
+    nodes = list(component.assembly.components.all())
+    by_parent: dict[int | None, list] = {}
+    for n in nodes:
+        by_parent.setdefault(n.parent_id, []).append(n)
+    stack = list(by_parent.get(component.id, []))
+    while stack:
+        node = stack.pop()
+        yield node
+        stack.extend(by_parent.get(node.id, []))
+
+
+def _apply_child_cascade(child: ComponentRequirement, params: dict) -> None:
+    """Записывает производные параметры потомку; при изменении сбрасывает выбор."""
+    old = child.cascade_params or {}
+    changed = any(old.get(k) != v for k, v in params.items())
+
+    child_cascade = dict(old)
+    child_cascade.update(params)
+    child.cascade_params = child_cascade
+
+    if changed:
+        child.selected_sku = None
+        child.selected_product_specs = None
+        child.filter_results = None
+        child.status = 'pending' if child.included else 'skipped'
+        child.save(update_fields=[
+            'cascade_params', 'selected_sku', 'selected_product_specs',
+            'filter_results', 'status',
+        ])
+    else:
+        child.save(update_fields=['cascade_params'])
+
+    resolve_effective_requirements(child)
 
 
 def _apply_fitting_patterns(
@@ -372,11 +404,8 @@ def _apply_accessory_structure(component: ComponentRequirement) -> int:
         # Конкретные компоненты — дети слота
         for inst in instances:
             max_order += 1
-            # Резьба — производная от модели распределителя → cascade_params
-            # (не own_requirements): фронт только отображает её, не редактирует.
+            # Резьба (портов и КВ) — производная: заполняется DerivationRule.
             cascade = {}
-            if inst['thread_id'] is not None:
-                cascade['thread_id'] = inst['thread_id']
             meta = dict(inst['meta'])
             meta['slot_code'] = slot.code
             meta['group_type'] = slot.group_type
@@ -460,23 +489,9 @@ def _scope_dict(scope: str, product: dict, global_: dict, own: dict) -> dict:
     return product
 
 
-def _build_assignments(rule) -> dict[str, dict]:
-    """Нормализует правило в {target_param: value_spec}.
-
-    Приоритет: assignments (мульти-назначение) над одиночным
-    target_param + transform (обратная совместимость).
-    """
-    if rule.assignments:
-        return {k: (v or {}) for k, v in dict(rule.assignments).items()}
-    if rule.target_param:
-        spec = dict(rule.transform or {})
-        return {rule.target_param: spec}
-    return {}
-
-
-def _resolve_source_value(rule, spec: dict, source_dict: dict, source_type, product_id) -> Optional[object]:
-    """Значение из source scope по полю (spec.source переопределяет поле правила)."""
-    field = spec.get("source") or rule.source_product_field
+def _resolve_source_value(rule, source_dict: dict, source_type, product_id) -> Optional[object]:
+    """Значение из source scope по полю source_product_field правила."""
+    field = rule.source_product_field
     if not field:
         return None
     value = _get_nested_value(source_dict, field)
@@ -486,13 +501,14 @@ def _resolve_source_value(rule, spec: dict, source_dict: dict, source_type, prod
     return value
 
 
-def _apply_value_spec(value, spec: dict, context: dict) -> object:
-    """Применяет value_spec: function > map > прямое присваивание."""
-    if spec.get("function"):
-        return apply_function(spec["function"], value, context)
-    mapping = spec.get("map") or {}
-    if mapping:
-        return mapping.get(str(value), value)
+def _apply_transform(rule, value, context: dict) -> object:
+    """Применяет transform_mode/transform_config правила к значению."""
+    mode = rule.transform_mode
+    config = rule.transform_config
+    if mode == "function" and config:
+        return apply_function(config, value, context)
+    if mode == "map" and isinstance(config, dict):
+        return config.get(str(value), value)
     return value
 
 

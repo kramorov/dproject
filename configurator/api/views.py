@@ -474,6 +474,18 @@ class ComponentSelectView(APIView):
 # ═══════════════════════════════════════════════════════════════════
 
 
+# Поля модели-источника, читаемые каскадом напрямую (не FilterDefinition),
+# — дополнительные опции селектора «Field» в DerivationRule.
+_EXTRA_PRODUCT_FIELDS = {
+    'directional-valve': [
+        {'value': 'pneumatic_connection_thread_id',
+         'label': 'Резьба пневмовыхода (тип+размер)'},
+        {'value': 'cable_gland_thread_id',
+         'label': 'Резьба отверстий КВ (тип+размер)'},
+    ],
+}
+
+
 def _build_filter_schema_fields(et):
     """Список полей требований для типа (FilterDefinition + PA-спецпуть).
 
@@ -611,6 +623,11 @@ class DerivationOptionsView(APIView):
                 {'value': fd.model_field, 'label': fd.label or fd.model_field}
                 for fd in get_filter_definitions_for_model(model_class)
             ]
+
+        # Поля продукта, которые каскад читает напрямую (не являются
+        # FilterDefinition): резьба порта/отверстий — одно значение типа+размера.
+        extra_fields = _EXTRA_PRODUCT_FIELDS.get(et.code, [])
+        opts.extend(extra_fields)
 
         seen = set()
         out = []

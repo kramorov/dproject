@@ -4,33 +4,35 @@ from django.db import models
 class DerivationRule(models.Model):
     """Каскад параметров от выбранной модели к зависимым типам оборудования.
 
-    Срабатывает после выбора продукта в родительском компоненте (или по
-    глобальным/собственным требованиям) и записывает значения в параметры
-    требований дочернего типа.
+    Одно правило = одно назначение (плоская форма, по образцу слотовой
+    системы): из ``source_type`` (поле ``source_product_field`` в
+    ``source_scope``) в ``target_type.`` ``target_param``, с преобразованием
+    ``transform_mode``. Несколько назначений — несколько правил.
 
-    Единый механизм `condition + assignments`:
-
-    - ``condition`` — полноценная грамматика `when` (операторы exact/not_exact/
-      icontains/gte/lte/in/not_in/is_set + композиция all/any). null — всегда.
-    - ``source_scope`` — откуда берём значение: поле продукта (`product`),
-      глобальное требование сборки (`global`) или собственное требование
-      родительского компонента (`own`).
-    - ``source_product_field`` — путь к значению в выбранном scope.
-    - ``assignments`` — мульти-назначение: {target_param: value_spec}.
-      value_spec: ``{"source": "<field>"}`` (переопределить поле), ``{"map": {...}}``
-      (маппинг), ``{"function": "<name>"}`` (именованная функция). Значения
-      берутся ТОЛЬКО из БД (FK/функция/маппинг), без литералов в коде.
+    - ``condition`` — грамматика `when` (exact/not_exact/icontains/gte/lte/
+      in/not_in/is_set + all/any). null — всегда.
+    - ``source_scope`` — product (поле продукта) / global (требование сборки)
+      / own (требование родителя).
+    - ``transform_mode`` — copy (прямое значение) / map (словарь замены) /
+      function (именованная функция). ``transform_config`` — для map — словарь,
+      для function — имя функции; для copy — null.
 
     Примеры:
-        actuator.port_size_npt → solenoid.connection_size
-        actuator.thread_size → cable_gland.thread_size
-        global.ex_proof (is_set) → fitting.body_material (map → нерж)
+        directional-valve.pneumatic_connection_thread_id → fitting-thread-pipe.thread_id (copy)
+        directional-valve.pneumatic_connection_thread_id → fitting-thread-pipe.pipe_diameter (function)
+        global.ex_proof → fitting.body_material (map → нерж)
     """
 
     SOURCE_SCOPE_CHOICES = [
-        ("product", "Поле выбранного продукта"),
+        ("product", "Поле продукта-источника"),
         ("global", "Глобальное требование сборки"),
-        ("own", "Собственное требование компонента"),
+        ("own", "Собственное требование родителя"),
+    ]
+
+    TRANSFORM_MODE_CHOICES = [
+        ("copy", "Прямое значение"),
+        ("map", "Словарь замены"),
+        ("function", "Именованная функция"),
     ]
 
     code = models.CharField(max_length=128, unique=True)
@@ -47,7 +49,7 @@ class DerivationRule(models.Model):
         default="product",
         help_text=(
             "Где читается source_product_field: поле выбранного продукта, "
-            "глобальное требование сборки или собственное требование компонента"
+            "глобальное требование сборки или собственное требование родителя"
         ),
     )
     source_product_field = models.CharField(
@@ -69,33 +71,23 @@ class DerivationRule(models.Model):
         max_length=128,
         blank=True,
         default="",
-        help_text=(
-            "Имя параметра требований дочернего типа (одиночное назначение; "
-            "пусто, если используется assignments)"
-        ),
+        help_text="Имя параметра требований дочернего типа (строгий выбор из каталога)",
     )
 
-    # Трансформация значения (для одиночного назначения target_param)
-    transform = models.JSONField(
+    # Преобразование значения (одно на правило)
+    transform_mode = models.CharField(
+        max_length=16,
+        choices=TRANSFORM_MODE_CHOICES,
+        default="copy",
+        help_text="copy — прямое значение; map — словарь замены; function — именованная функция",
+    )
+    transform_config = models.JSONField(
         null=True,
         blank=True,
         help_text=(
-            'null — прямое присваивание. '
-            '{"map": {"G1/4": "1/4", "G1/2": "1/2"}} — словарь замены'
-        ),
-    )
-
-    # Мульти-назначение: {target_param: value_spec}
-    assignments = models.JSONField(
-        null=True,
-        blank=True,
-        help_text=(
-            'Мульти-назначение в пределах target_type: '
-            '{"target_param": value_spec}. value_spec: '
-            '{"source": "<field>"} — переопределить поле источника; '
-            '{"map": {...}} — маппинг значения; '
-            '{"function": "<name>"} — именованная функция. '
-            'Если задано — target_param/transform игнорируются.'
+            'Для map — словарь замены {"G1/4": "1/4"}; '
+            'для function — имя функции "thread_to_pipe_diameter"; '
+            'для copy — null'
         ),
     )
 
@@ -124,12 +116,9 @@ class DerivationRule(models.Model):
         ordering = ["source_type", "target_type", "priority"]
 
     def __str__(self):
-        if self.assignments:
-            targets = ",".join(self.assignments.keys())
-        else:
-            targets = self.target_param
         return (
             f"{self.code}: "
             f"{self.source_type.code}.{self.source_product_field}"
-            f" → {self.target_type.code}.{targets}"
+            f" → {self.target_type.code}.{self.target_param}"
+            f" ({self.transform_mode})"
         )

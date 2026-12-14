@@ -109,14 +109,14 @@ EquipmentTypeParameter
 
 ### DerivationRule
 ```
-DerivationRule
+DerivationRule  (плоская форма: одно правило = одно назначение)
 ├── source_type → EquipmentType
 ├── source_scope: product | global | own   # где читается source_product_field
-├── source_product_field: str              # для product — model_field фильтра
+├── source_product_field: str              # путь к полю модели (строгий выбор)
 ├── target_type → EquipmentType
-├── target_param: str                      # одиночное назначение (игнор. при assignments)
-├── transform: JSON | null                 # одиночный map/function (совместимость)
-├── assignments: JSON | null               # мульти-назначение {param: value_spec}
+├── target_param: str                      # имя параметра каталога (строгий выбор)
+├── transform_mode: copy | map | function  # enum
+├── transform_config: JSON | null          # map:{...} | function:"имя"
 ├── condition: JSON | null                 # грамматика when (exact/gte/... + all/any)
 ├── priority: int
 └── is_active: bool

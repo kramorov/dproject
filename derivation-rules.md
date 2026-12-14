@@ -1,0 +1,256 @@
+# Derivation rules & схема требований — находки
+
+> Снапшот: 2026-12-14. Живой документ — дополняем по ходу обсуждения.
+> Связано: `composite-selection.md`, `configurator.md`, `exd-option.md`.
+
+Цель файла — зафиксировать, что из существующего кода «живое», что «легаси /
+мёртвый код», и где именно лежит логика, чтобы не переоткрывать это заново.
+
+---
+
+## 1. Карта «живое / легаси»
+
+### Живое (участвует в основном потоке подбора)
+
+| Механизм | Где | Роль |
+|---|---|---|
+| `DerivationRule` (source_scope / condition / assignments) | `configurator/models/derivation_rule.py`; `configurator/services/cascade.py:40-191` | межтиповой каскад «родитель → ребёнок» |
+| `FittingPattern` + `FittingPatternItem` | `configurator/services/cascade.py:194-251` | статичные наборы фитингов по паттерну |
+| `AccessorySlot` | `configurator/models/accessory_slot.py`; `configurator/services/cascade.py:256-403` | маппинг «роль → тип оборудования» + разворачивание портов/отверстий |
+| `EquipmentTypeParameter` | `configurator/models/equipment_type_parameter.py` | единый каталог параметров (AI + configurator schema) |
+| `ParameterRule` (через `parameter_rule_code`) | `core/models/filter_definition.py:288-317`; `configurator/services/parameter_filter.py:106-163` | семантика сравнения в каталоге (directional/hierarchy/compatible/subset/exact) |
+| `FilterDefinition` + `apply_filters_and_split` | `core/models/filter_definition.py`, `core/models/smart_catalog_mixin.py`; `configurator/services/filter_engine.py:76-140` | собственно отбор кандидатов |
+| `resolver.resolve_effective_requirements` | `configurator/services/resolver.py:24-63` | итоговое значение требования (own > global > cascade) |
+| `resolve_derivation_params` | `configurator/services/cascade.py:40-105` | чистое ядро каскада; переиспользуется и CR, и ai_assistant `TreeProcessor` |
+
+### Легаси / мёртвый код
+
+| Механизм | Где | Статус |
+|---|---|---|
+| `ParameterBinding` | `configurator/models/parameter_binding.py` | **легаси.** Не участвует в основном потоке `filter_by_requirements`. Используется только в `parameter_filter.apply_parameter_rules` (AI-путь LSB) и в мёртвых хелперах `filter_engine` |
+| `filter_engine._load_bindings` / `_relax_soft_params` / `_score_and_sort` / `_calculate_deviation` | `configurator/services/filter_engine.py:222-491` | **мёртвый код.** Определены, но не вызываются из `filter_by_requirements` / `select_product`. Т.е. hardness / relaxation / scoring в комплексном подборе не работают |
+| `ParameterRule.hardness` / `relaxation_*` / `priority` / `parent+combine` | `configurator/models/parameter_rule.py` | **декларация без эффекта** в walkthrough. Работает только `match_type` + `match_config` (через `_build_q_from_parameter_rule`) |
+| `PropagationRule` / `ParameterSource` | удалены из кода | подтверждено `configurator.md:198` |
+
+---
+
+## 2. Scope в `DerivationRule`
+
+Поле `DerivationRule.source_scope` (`derivation_rule.py:30-60`). Значения:
+
+- `product` — источник = характеристики **выбранного продукта** (`source_product_field` читается из `selected_product_specs`, fallback — строка БД продукта).
+- `global` — источник = `AssemblyRequirements.global_requirements`.
+- `own` — источник = `own_requirements` **родительского** компонента.
+
+Scope — это **откуда правило читает значение**, а НЕ приоритет итогового требования.
+Словарь источника выбирает `_scope_dict` (`cascade.py:454-460`). Контекст `condition`
+использует те же неймспейсы `product/global/own` (`condition.py:18-23`).
+
+Селекторы для этих значений строит `DerivationOptionsView`
+(`configurator/api/views.py:544-631`): `source.product_fields` (product),
+`source.own_params` (own), `source.global_params` (global).
+
+**Путаница имён:** «own» в `DerivationRule` = own родителя; «own» в `resolver` =
+own самого компонента. «global» (scope) ≠ «global_model» (`data_source_type`).
+На фронте значения показываются сырыми: `PipelineConfigPage.vue:308`
+(`SOURCE_SCOPES = ['product', 'global', 'own']`).
+
+---
+
+## 3. `global_requirements`
+
+`AssemblyRequirements.global_requirements` (JSON) — `assemblies/models/assembly.py:48-52`.
+
+Поддерживаемые ключи сегодня — **только 4**: `exd`, `temp_min`, `temp_max`,
+`pressure` (`DerivationOptionsView._global_params`, `views.py:625-631`).
+
+UI `/selector/complex` правит ещё меньше: только `ExdFilter` + `ClimateFilter`
+(`ComplexSelectionPage.vue:108-118`); `pressure` прошит как `6`
+(`ComplexSelectionPage.vue:258`) и не отображается как input.
+
+Проброс global в каталог — **хардкод** в `filter_engine._build_filter_params`
+(`filter_engine.py:53-60`): только `exd→exd_id`, `temp_min→work_temp_min`,
+`temp_max→work_temp_max`. Других глобальных параметров в фильтр не попадает.
+
+---
+
+## 4. `ParameterBinding` — легаси
+
+Модель = `rule → (equipment_type, param_name)` (`parameter_binding.py`). Была задумана
+как «связать правило с полем, у которого другое имя» (напр. правило
+`temperature_min` → поле `work_temp_min`).
+
+Эту роль сейчас закрывают:
+
+- `EquipmentTypeParameter.field_path` (`param_name → field_path`) — трансляция в
+  `resolver.py:66-72`.
+- `FilterDefinition.model_field` + `parameter_rule_code` (`filter_definition.py:288-317`).
+
+`ParameterBinding` остался в админке (`configurator/admin.py:143-157`) и в
+`parameter_filter.apply_parameter_rules` (используется AI-путём LSB:
+`ai_assistant/services/filter_handlers.py:99-100`), но в основном потоке комплексного
+подбора не используется.
+
+---
+
+## 5. `ParameterRule` — что реально влияет
+
+`configurator/models/parameter_rule.py`. Живое влияние — только через
+`FilterDefinition.parameter_rule_code`:
+
+```
+FilterDefinition.build_filter_lookup(value)
+  └─ if self.parameter_rule_code: → ParameterRule → _build_q_from_parameter_rule
+       (match_type: directional / hierarchy / compatible / subset / exact)
+```
+
+`_build_q_from_parameter_rule` — `configurator/services/parameter_filter.py:106-163`.
+Здесь работает **только `match_type` + `match_config`**.
+
+`hardness`, `relaxation_strategy`, `relaxation_config`, `priority`,
+составные `parent/combine` — в walkthrough **не задействованы**
+(мёртвые `_relax_soft_params` / `_score_and_sort` в `filter_engine.py`).
+
+---
+
+## 6. Резьба из клапана в фитинги/КВ
+
+> Статус 2026-12-14: резьба **портов и КВ** переведена на `DerivationRule`
+> (миграции `configurator/0018` и `0019`). Источник резьбы КВ — свойство
+> `DirectionValve.cable_gland_thread_id` (первое непустое cg1..cg4).
+> Позже правила переведены на плоскую форму (`0020`): одно правило = одно
+> назначение, `transform_mode`/`transform_config` вместо `assignments`.
+> Ниже — как это выглядело ДО перевода.
+
+Исторически резьба НЕ пробрасывалась через `DerivationRule`, а бралась из
+`get_ports()` / `get_cable_gland_holes()` модели и пишется напрямую в
+`cascade_params['thread_id']` создаваемого аксессуара:
+
+- `cascade.py:_apply_accessory_structure` (`cascade.py:256-403`);
+- запись `cascade['thread_id'] = inst['thread_id']` — `cascade.py:375-379`;
+- фронт показывает её read-only как «из модели» (`ComplexSelectionPage.vue:159-162`,
+  `isDerived/derivedValue`).
+
+Т.е. это отдельный механизм «структура аксессуаров», минуя общий каскад
+`DerivationRule`.
+
+### Природа «резьбы» — два разных факта
+
+- **Порты (фитинг/глушитель/заглушка):** резьба — одно поле модели
+  `DirectionValve.pneumatic_connection_thread` (FK → `ThreadSize`), одна на ВСЕ
+  порты (`dv_model_line_item.py:263`; `get_ports` использует
+  `ts = self.pneumatic_connection_thread`, строка 384). ⇒ выразимо одним
+  `DerivationRule` (product scope, `pneumatic_connection_thread_id` → `thread_id`).
+- **Отверстия КВ:** резьба — на каждое отверстие (`cable_glands_holes.cg1..cg4`,
+  `get_cable_gland_holes`, строки 345-366). В данных резьба у отверстий одна и та
+  же (разворачивается в N только ради количества), поэтому выражается одним
+  правилом через `source_product_field='cable_gland_thread_id'` (свойство читает
+  первое непустое cg1..cg4).
+
+- `PneumaticFitting` имеет `thread` (FK `ThreadSize`) и `pipe_diameter`
+  (IntegerField «Диаметр трубки, мм»); FilterDefinition: `fd_thread`
+  (`thread_id`), `fd_pipe_diameter` (`pipe_diameter`) —
+  `pneumatic_fittings/catalog/filter_defs.py:75-105`. Пример «резьба ≤ 1/4 →
+  трубка 8 мм, > 1/4 → 10 мм» — это производное значение (`DerivationRule` +
+  function/map), а НЕ копирование `thread_id`.
+
+- Registry: `fitting-thread-pipe → pneumatic_fittings.PneumaticFitting`,
+  `fitting-silencer → PneumaticSilencer`, `fitting-plug → PneumaticPlug`,
+  `cable-gland → cable_glands.CableGland` (`configurator/services/registry.py:22-28`).
+
+---
+
+## 7. Два источника схемы требований
+
+Есть **два** независимых генератора схемы:
+
+1. `EquipmentTypeParameter.generate_json_schema(variant=...)`
+   (`equipment_type_parameter.py:278-327`) — для AI / конфигуратора.
+2. `FilterSchemaView` → `_build_filter_schema_fields`
+   (`configurator/api/views.py:477-512`) — для формы walkthrough, строится из
+   `FilterDefinition`, НЕ из `EquipmentTypeParameter`.
+
+Для `/selector/complex` работает (2). `EquipmentTypeParameter` в этом потоке
+участвует только косвенно (через `parameter_rule_code`).
+
+---
+
+## 8. Дефолты — отсутствуют
+
+`FilterSchemaView` в докстринге обещает `{fields, defaults}`, но ключа `defaults`
+в ответе нет (`views.py:522`, фактический ответ — только `equipment_type`,
+`equipment_type_name`, `fields`). Поля формы всегда начинаются с
+«— Не указано —».
+
+Для «Управление = Моностабильный» поле — `actuation_id`
+(`solenoid_valves/catalog/filter_defs.py:43-52`, `label='Управление'`), справочник —
+`ValveActuationVariety` («Моностабильный»/«Бистабильный»,
+`solenoid_valves/models/sv_options.py:59-60`).
+
+---
+
+## 9. Приоритет резолва (сейчас)
+
+`resolver.py:40-53` — простой порядок слияния словарей, один на все параметры:
+
+```
+own_requirements  (высший)
+global_requirements
+cascade_params    (низший)
+```
+
+Трансляция ключей `param_name → field_path` — `resolver.py:66-72`.
+
+**Несогласованность в пути фильтра.** Generic-подбор не читает
+`effective_requirements`: `filter_engine._build_filter_params` (`filter_engine.py:45-64`)
+пере-сливает сырые словари в другом порядке (`global` (хардкод exd/temp) → `own` →
+`cascade`), т.е. **cascade перекрывает own**. При этом PA-путь
+(`_filter_pa_selector`, `filter_engine.py:562-636`) использует
+`effective_requirements` (own > global > cascade). Итог: два разных приоритета в
+зависимости от ветки кода.
+
+---
+
+## 10. Открытые вопросы
+
+- Точный порядок `default / cascade / global / own` (см. обсуждение).
+- Формула наследования температуры из примера «−10 / −60 / −20».
+- Где хранить `default_value` (рекомендация — `FilterDefinition`).
+- Запись `source` по каждому параметру (для сводной таблицы «требование →
+  источник → получено → оценка»).
+- Доставать ли фактические значения выбранного продукта для всех сравниваемых
+  параметров (сейчас generic-`select_product` сериализует с пустым `soft_params`,
+  `filter_engine.py:195` — полагается на `to_dict()` модели).
+
+---
+
+## 11. План миграции DerivationRule → плоская форма (2026-12-14)
+
+> Статус: **выполнено** (2026-12-14). Миграция `0020` применена; `assignments`/
+> `transform` удалены; правила разбиты на отдельные назначения.
+
+Цель: одно правило = одно назначение; убрать `assignments`-блоб и двухрежимный
+UI. Мульти-назначение — несколько правил.
+
+Целевая форма:
+
+```
+DerivationRule
+├── code, source_type(FK), source_scope(product/global/own)
+├── source_product_field      (строгий выбор из каталога полей модели)
+├── target_type(FK), target_param (строгий выбор из каталога параметров)
+├── transform_mode: copy|map|function (enum)
+├── transform_config (JSON): map:{...} | function:"имя"
+├── condition (JSON when), priority, is_active
+```
+
+Шаги:
+
+1. Модель: `transform_mode`/`transform_config` вместо `assignments`/`transform`.
+2. Data-миграция: разбор `assignments` на отдельные правила, конвертация `transform`.
+3. `cascade.py`: убрать `_build_assignments`, упростить `resolve_derivation_params`/`_apply_value_spec`.
+4. Сиды `0018`/`0019` не переписывались — их разобрала миграция `0020`; пересидить БД не потребовалось.
+5. API: сериализатор `DerivationRuleSerializer` под новые поля.
+6. Фронт `PipelineConfigPage`: одна строка = одно правило; `transform` — селектор copy/map/function + config.
+7. Тесты обновлены (`test_map_transform`, `test_assignment_function`, `test_assignments_multi_target` → два правила); отдельный тест на data-миграцию не добавлялся.
+8. Доки: `derivation-rules.md` + `configurator.md`.

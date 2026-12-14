@@ -189,72 +189,42 @@
     <section v-show="activeTab === 'derivation'" class="section">
       <h2>Derivation Rules <button class="btn-add" @click="addDerivationRule">+ Add</button></h2>
       <table>
-        <thead><tr><th>Code</th><th>Source</th><th>Scope</th><th>Field</th><th>Target</th><th>Param</th><th>Priority</th><th>Active</th><th></th></tr></thead>
+        <thead><tr><th>Code</th><th>Source</th><th>Scope</th><th>Field</th><th>Target</th><th>Param</th><th>Transform</th><th>Config</th><th>Priority</th><th>Active</th><th></th></tr></thead>
         <tbody>
           <tr v-for="(d, i) in derivationRules" :key="d.id || i">
             <td><input v-model="d.code" class="cell-input" /></td>
             <td><select v-model="d.source_type" @change="onSourceTypeChange(d)"><option :value="null">—</option><option v-for="et in classifierTypes" :key="et.id" :value="et.id">{{ et.code }}</option></select></td>
-            <td><select v-model="d.source_scope" @change="onScopeChange(d)"><option v-for="sc in SOURCE_SCOPES" :key="sc" :value="sc">{{ sc }}</option></select></td>
+            <td><select v-model="d.source_scope" @change="onScopeChange(d)"><option v-for="sc in SOURCE_SCOPES" :key="sc.value" :value="sc.value">{{ sc.label }}</option></select></td>
             <td><select v-model="d.source_product_field" :disabled="!d.source_type"><option :value="null">—</option><option v-for="f in sourceFieldOptions(d)" :key="f.value" :value="f.value">{{ f.label || f.value }} ({{ f.value }})</option></select></td>
             <td><select v-model="d.target_type" @change="onTargetTypeChange(d)"><option :value="null">—</option><option v-for="et in classifierTypes" :key="et.id" :value="et.id">{{ et.code }}</option></select></td>
-            <td><select v-model="d.target_param" :disabled="!d.target_type || hasAssignments(d)" :title="hasAssignments(d) ? 'Задано через assignments' : ''"><option :value="null">—</option><option v-for="p in targetParamOptions(d)" :key="p.value" :value="p.value">{{ p.label || p.value }} ({{ p.value }})</option></select></td>
+            <td><select v-model="d.target_param" :disabled="!d.target_type"><option :value="null">—</option><option v-for="p in targetParamOptions(d)" :key="p.value" :value="p.value">{{ p.label || p.value }} ({{ p.value }})</option></select></td>
+            <td><select v-model="d.transform_mode" @change="onTransformModeChange(d)"><option v-for="tm in TRANSFORM_MODES" :key="tm.value" :value="tm.value">{{ tm.label }}</option></select></td>
+            <td>
+              <select v-if="d.transform_mode === 'function'" v-model="d.transform_config_text" class="cell-input"><option :value="null">— function —</option><option v-for="fn in DERIVATION_FUNCTIONS" :key="fn" :value="fn">{{ fn }}</option></select>
+              <input v-else-if="d.transform_mode === 'map'" v-model="d.transform_config_text" class="cell-input" placeholder='{"G1/4":"1/4"}' />
+              <span v-else class="hint">—</span>
+            </td>
             <td><input v-model="d.priority" class="cell-input" size="4" /></td>
             <td><input type="checkbox" v-model="d.is_active" /></td>
             <td>
-              <button class="btn-edit" @click="openDerivationRule(d)" title="condition + assignments">⚙</button>
+              <button class="btn-edit" @click="openDerivationRule(d)" title="condition">⚙</button>
               <button class="btn-save-sm" @click="saveDerivationRule(d)">💾</button>
               <button class="btn-del" @click="deleteDerivationRule(d.id)">✕</button>
             </td>
           </tr>
         </tbody>
       </table>
-      <p class="hint">Field/Param — строгие селекторы из каталога. Доп. назначения (assignments) и condition — в «⚙».</p>
+      <p class="hint">Одно правило = одно назначение. Transform: copy (прямое), map (словарь), function (имя). condition — в «⚙».</p>
     </section>
 
-    <!-- DerivationRule condition + assignments editor -->
+    <!-- DerivationRule condition editor -->
     <div v-if="editingDerivation" class="modal-overlay" @click.self="editingDerivation = null">
       <div class="modal modal-wide">
         <h3>{{ editingDerivation.code || 'Derivation Rule' }}</h3>
         <div class="et-form">
           <div class="et-form-block">
             <div class="et-form-block-label">condition — грамматика when (null = всегда)</div>
-            <textarea v-model="editingDerivation.condition_text" rows="4" class="prompt-editor" placeholder='{"field": "actuator_variety", "operator": "exact", "value": "SR"}'></textarea>
-          </div>
-          <div class="et-form-block">
-            <div class="et-form-block-label">
-              assignments — доп. назначения (приоритетнее Param)
-              <button class="btn-add" @click="addAssignment(editingDerivation)">+</button>
-            </div>
-            <div v-for="(a, i) in editingDerivation.assignments_list" :key="i" class="assignment-row">
-              <select v-model="a.param" class="cell-input">
-                <option :value="null">— param —</option>
-                <option v-for="p in targetParamOptions(editingDerivation)" :key="p.value" :value="p.value">{{ p.label || p.value }} ({{ p.value }})</option>
-              </select>
-              <select v-model="a.mode" class="cell-input" @change="onAssignmentModeChange(a)">
-                <option value="source">source</option>
-                <option value="map">map</option>
-                <option value="function">function</option>
-              </select>
-              <select v-if="a.mode === 'source'" v-model="a.source" class="cell-input">
-                <option :value="null">— field —</option>
-                <option v-for="f in sourceFieldOptions(editingDerivation)" :key="f.value" :value="f.value">{{ f.label || f.value }} ({{ f.value }})</option>
-              </select>
-              <select v-else-if="a.mode === 'function'" v-model="a.function_name" class="cell-input">
-                <option :value="null">— function —</option>
-                <option v-for="fn in DERIVATION_FUNCTIONS" :key="fn" :value="fn">{{ fn }}</option>
-              </select>
-              <div v-else-if="a.mode === 'map'" class="map-pairs">
-                <div v-for="(mp, j) in a.map_pairs" :key="j" class="map-pair-row">
-                  <input v-model="mp.from" class="cell-input" placeholder="from" />
-                  <span>→</span>
-                  <input v-model="mp.to" class="cell-input" placeholder="to" />
-                  <button class="btn-del" @click="removeMapPair(a, j)">✕</button>
-                </div>
-                <button class="btn-edit" @click="addMapPair(a)">+ пара</button>
-              </div>
-              <button class="btn-del" @click="removeAssignment(editingDerivation, i)">✕</button>
-            </div>
-            <div v-if="!editingDerivation.assignments_list || !editingDerivation.assignments_list.length" class="empty">нет доп. назначений</div>
+            <textarea v-model="editingDerivation.condition_text" rows="6" class="prompt-editor" placeholder='{"field": "actuator_variety", "operator": "exact", "value": "SR"}'></textarea>
           </div>
           <div class="modal-actions">
             <button class="btn-save" @click="closeDerivationRule()">Сохранить</button>
@@ -305,8 +275,17 @@ const editingPrompt = ref(null); const editingSchema = ref(null)
 const classifierTypes = ref([]); const fittingPatterns = ref([])
 const parameterRules = ref([]); const parameterBindings = ref([]); const derivationRules = ref([]); const editingDerivation = ref(null)
 const derivationFieldOptions = ref({}); const derivationParamOptions = ref({}); const derivationGlobalParams = ref([])
-const SOURCE_SCOPES = ['product', 'global', 'own']
-const DERIVATION_FUNCTIONS = ['lower', 'upper', 'strip', 'none_if_empty']
+const SOURCE_SCOPES = [
+  { value: 'product', label: 'Поле продукта-источника' },
+  { value: 'global', label: 'Глобальное требование сборки' },
+  { value: 'own', label: 'Собственное требование родителя' },
+]
+const DERIVATION_FUNCTIONS = ['lower', 'upper', 'strip', 'none_if_empty', 'thread_to_pipe_diameter']
+const TRANSFORM_MODES = [
+  { value: 'copy', label: 'copy (прямое)' },
+  { value: 'map', label: 'map (словарь)' },
+  { value: 'function', label: 'function (имя)' },
+]
 const MATCH_TYPES = ['exact','directional','hierarchy','compatible','subset','composite']
 const RELAX = ['none','step','percentage','compatible','any']
 
@@ -413,47 +392,17 @@ async function addParameterBinding() { parameterBindings.value.push({ rule: null
 async function deleteParameterBinding(id) { if (confirm('Delete?')) { await api.delete(`/configurator/admin/parameter-bindings/${id}/`); parameterBindings.value = parameterBindings.value.filter(x => x.id !== id) } }
 
 function withDerivationUI(d) {
-  let list = assignmentsFromJson(d.assignments)
-  // Одиночный transform (map/function) тоже переносим в assignments, чтобы не терять данные
-  if (!list.length && d.target_param && d.transform && typeof d.transform === 'object' && !Array.isArray(d.transform)) {
-    list = assignmentsFromJson({ [d.target_param]: d.transform })
-  }
+  const mode = d.transform_mode || 'copy'
+  let config_text = ''
+  if (mode === 'function') config_text = d.transform_config || ''
+  else if (mode === 'map') config_text = d.transform_config ? JSON.stringify(d.transform_config) : ''
   return {
     ...d,
     source_scope: d.source_scope || 'product',
     condition_text: d.condition ? JSON.stringify(d.condition, null, 2) : '',
-    assignments_list: list,
-    transform: null,
+    transform_mode: mode,
+    transform_config_text: config_text,
   }
-}
-function assignmentsFromJson(obj) {
-  if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return []
-  return Object.entries(obj).map(([param, spec]) => {
-    spec = spec || {}
-    if (spec.function) return { param, mode: 'function', source: null, function_name: spec.function, map_pairs: [] }
-    if (spec.map && typeof spec.map === 'object' && !Array.isArray(spec.map)) {
-      return { param, mode: 'map', source: null, function_name: null, map_pairs: Object.entries(spec.map).map(([from, to]) => ({ from: String(from), to: String(to == null ? '' : to) })) }
-    }
-    return { param, mode: 'source', source: spec.source || null, function_name: null, map_pairs: [] }
-  })
-}
-function assignmentsToJson(list) {
-  const out = {}
-  for (const a of (list || [])) {
-    if (!a || !a.param) continue
-    if (a.mode === 'function' && a.function_name) out[a.param] = { function: a.function_name }
-    else if (a.mode === 'map') {
-      const m = {}
-      for (const p of (a.map_pairs || [])) if (p.from != null && String(p.from).trim() !== '') m[p.from] = p.to == null ? '' : p.to
-      if (Object.keys(m).length) out[a.param] = { map: m }
-    } else {
-      out[a.param] = { source: a.source || '' }
-    }
-  }
-  return Object.keys(out).length ? out : null
-}
-function hasAssignments(d) {
-  return !!(d && d.assignments_list && d.assignments_list.length)
 }
 function parseJsonText(text, label) {
   if (!text || !String(text).trim()) return null
@@ -496,52 +445,49 @@ function targetParamOptions(d) {
 
 async function onSourceTypeChange(d) {
   d.source_product_field = null
-  ;(d.assignments_list || []).forEach(a => { if (a) a.source = null })
   if (d.source_type) await loadDerivationFields(d.source_type)
 }
 function onScopeChange(d) {
   d.source_product_field = null
-  ;(d.assignments_list || []).forEach(a => { if (a) a.source = null })
 }
 async function onTargetTypeChange(d) {
   d.target_param = null
-  d.assignments_list = []
   if (d.target_type) await loadDerivationParams(d.target_type)
 }
-
-function addAssignment(d) {
-  if (!d.assignments_list) d.assignments_list = []
-  d.assignments_list.push({ param: null, mode: 'source', source: null, function_name: null, map_pairs: [] })
-}
-function removeAssignment(d, i) { d.assignments_list.splice(i, 1) }
-function addMapPair(a) { if (!a.map_pairs) a.map_pairs = []; a.map_pairs.push({ from: '', to: '' }) }
-function removeMapPair(a, i) { a.map_pairs.splice(i, 1) }
-function onAssignmentModeChange(a) {
-  if (a.mode === 'map' && (!a.map_pairs || !a.map_pairs.length)) a.map_pairs = [{ from: '', to: '' }]
+function onTransformModeChange(d) {
+  if (d.transform_mode === 'map') d.transform_config_text = d.transform_config_text || '{}'
+  else if (d.transform_mode === 'function') d.transform_config_text = d.transform_config_text || ''
+  else d.transform_config_text = ''
 }
 
 function buildDerivationPayload(d) {
   if (!d.source_type || !d.target_type) { alert('Выберите Source и Target'); return null }
   let condition = null
   try { condition = parseJsonText(d.condition_text, 'condition') } catch (e) { return null }
-  const assignments = assignmentsToJson(d.assignments_list)
   if (!d.source_product_field) { alert('Выберите Field (источник)'); return null }
-  for (const a of (d.assignments_list || [])) {
-    if (a && a.mode === 'source' && !a.source) { alert('В assignment (source) выберите поле источника'); return null }
+  if (!d.target_param) { alert('Выберите Param (цель)'); return null }
+
+  const mode = d.transform_mode || 'copy'
+  let transform_config = null
+  if (mode === 'map') {
+    try { transform_config = parseJsonText(d.transform_config_text, 'transform map') } catch (e) { return null }
+  } else if (mode === 'function') {
+    transform_config = (d.transform_config_text || '').trim() || null
+    if (!transform_config) { alert('Укажите имя функции'); return null }
   }
-  if (!assignments && !d.target_param) { alert('Выберите Param (цель) или заполните assignments'); return null }
+
   return {
     code: d.code,
     source_type: d.source_type,
     source_scope: d.source_scope || 'product',
     source_product_field: d.source_product_field,
     target_type: d.target_type,
-    target_param: d.target_param || '',
+    target_param: d.target_param,
+    transform_mode: mode,
+    transform_config,
     priority: Number(d.priority) || 0,
     is_active: d.is_active,
     condition,
-    assignments,
-    transform: null,
   }
 }
 function openDerivationRule(d) { editingDerivation.value = d }
@@ -557,7 +503,7 @@ async function saveDerivationRule(d) {
   return true
 }
 function addDerivationRule() {
-  derivationRules.value.push(withDerivationUI({ code: `rule-${Date.now()}`, source_type: null, source_scope: 'product', source_product_field: null, target_type: null, target_param: null, priority: 0, is_active: true, condition: null, assignments: null, transform: null }))
+  derivationRules.value.push(withDerivationUI({ code: `rule-${Date.now()}`, source_type: null, source_scope: 'product', source_product_field: null, target_type: null, target_param: null, transform_mode: 'copy', transform_config: null, priority: 0, is_active: true, condition: null }))
 }
 async function deleteDerivationRule(id) { if (confirm('Delete?')) { await api.delete(`/configurator/admin/derivation-rules/${id}/`); derivationRules.value = derivationRules.value.filter(x => x.id !== id) } }
 

@@ -143,6 +143,7 @@ class EquipmentTypeViewSet(viewsets.ModelViewSet):
     """CRUD для EquipmentType (классификатор)."""
     queryset = EquipmentType.objects.all().order_by('level', 'sorting_order', 'code')
     serializer_class = EquipmentTypeSerializer
+    pagination_class = None  # весь классификатор разом — селекторы source/target
     permission_classes = [SystemObjectPermission]
     required_object = 'configurator.rules'
     required_action = 'edit'

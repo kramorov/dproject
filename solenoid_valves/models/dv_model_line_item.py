@@ -342,6 +342,28 @@ class DirectionValve(CatalogSerializerMixin,
         code = self.pneumatic_connection.code if self.pneumatic_connection else ''
         return 'namur' if code and code.startswith('namur') else 'pipe'
 
+    @property
+    def cable_gland_thread(self):
+        """Единая резьба отверстий КВ (первое непустое cg1..cg4).
+
+        Резьба у отверстий КВ модели — одна и та же; разворачивается в N
+        вводов только ради количества. Используется DerivationRule-каскадом
+        через source_product_field='cable_gland_thread_id'.
+        """
+        hs = self.cable_glands_holes
+        if hs is None:
+            return None
+        for i in (1, 2, 3, 4):
+            ts = getattr(hs, f'cg{i}', None)
+            if ts is not None:
+                return ts
+        return None
+
+    @property
+    def cable_gland_thread_id(self):
+        ts = self.cable_gland_thread
+        return ts.id if ts is not None else None
+
     def get_cable_gland_holes(self):
         """Список отверстий под кабельные вводы (1:N из FK-структуры).
 

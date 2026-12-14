@@ -77,8 +77,8 @@ class ComponentRequirementAdmin(admin.ModelAdmin):
 
 @admin.register(DerivationRule)
 class DerivationRuleAdmin(admin.ModelAdmin):
-    list_display = ("code", "source_type", "source_scope", "source_product_field", "target_type", "target_param", "is_active")
-    list_filter = ("is_active", "source_scope")
+    list_display = ("code", "source_type", "source_scope", "source_product_field", "target_type", "target_param", "transform_mode", "is_active")
+    list_filter = ("is_active", "source_scope", "transform_mode")
     search_fields = ("code", "source_type__code", "target_type__code")
     list_editable = ("is_active",)
     autocomplete_fields = ("source_type", "target_type")
@@ -90,15 +90,17 @@ class DerivationRuleAdmin(admin.ModelAdmin):
             "fields": ("source_type", "source_scope", "source_product_field"),
         }),
         ("Приёмник", {
-            "fields": ("target_type", "target_param", "assignments"),
+            "fields": ("target_type", "target_param"),
+        }),
+        ("Преобразование", {
+            "fields": ("transform_mode", "transform_config"),
             "description": (
-                "Одиночное назначение — target_param (+transform). "
-                "Мульти-назначение — assignments: {target_param: value_spec}, "
-                "где value_spec = {'source': поле} / {'map': {...}} / {'function': имя}."
+                "copy — прямое значение; map — словарь замены (transform_config={...}); "
+                "function — именованная функция (transform_config='имя')."
             ),
         }),
         ("Опции", {
-            "fields": ("transform", "condition", "priority", "is_active"),
+            "fields": ("condition", "priority", "is_active"),
         }),
     )
 

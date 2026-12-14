@@ -504,13 +504,6 @@ M solenoid_valves/models/dv_model_line_item.py
 - `manage.py check` — чисто; `makemigrations --check` — нет изменений; py_compile OK;
   `npm run build` OK. Смоуки: to-cart/to-request/quotation, рекурсия модуля (3×2=6).
 
-## Не закоммичено (накоплено + эта сессия)
-
-Модели/сервисы/миграции assemblies (0004, 0005), client_requests (0015),
-configurator (0017) + condition/derivation_functions/goods/snapshot/assembly_quotation;
-configurator api/serializers/views/urls, admin; commercial; фронт (ComplexSelectionPage,
-AssembliesPage/App, requests App, TopMenu, локали); assy.md; db.sqlite3.
-
 ## Что дальше
 
 1. (отложено пользователем) LLM-extract и супервизор стыкуемости — после отладки.
@@ -570,12 +563,6 @@ goods/MBOM/КП) как Chief Engineer. Исправлено 6 дефектов;
   (ComplexSelectionPage) — конфигуратор сборок, без ограничений. Заглушки
   `/configurator/{ea,pa}-assemblies` — PlaceholderPage.
 
-## Незакоммичено (накоплено + сегодня)
-
-- assemblies/services/{fork,mbom,fixate,goods,__init__}.py, assemblies/tests/test_services.py,
-  configurator/api/{views,serializers}.py, cart/models/cart_item.py, cart/migrations/0005,
-  db.sqlite3 (+ весь бэклог прошлых сессий: configurator/*, commercial/*, frontend/*, assy.md и т.д.).
-
 ---
 
 # SESSION — 2026-12-11 (строгие селекторы DerivationRule на фронте)
@@ -611,11 +598,3 @@ goods/MBOM/КП) как Chief Engineer. Исправлено 6 дефектов;
 - `manage.py check` чисто; `py_compile` OK; `npm run build` OK.
 - Смоуки: filter-schema 200; derivation-options 200 (directional-valve 14 полей,
   PA 10 полей, нерегистрированный тип — пустые списки без падения).
-
-## Незакоммичено (эта сессия)
-
-- configurator/api/{views,admin_views,urls}.py, configurator/services/model_introspection.py,
-  _introspect_model.py, frontend/src/pages/admin/PipelineConfigPage.vue,
-  frontend/src/router/index.js, configurator.md, session.md.
-
-
