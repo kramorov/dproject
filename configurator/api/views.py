@@ -43,7 +43,7 @@ from configurator.services.filter_engine import (
     select_product,
     get_filter_definitions_for_model,
 )
-from configurator.services.cascade import cascade_after_select
+from configurator.services.cascade import cascade_after_select, recompute_all_derivations
 from assemblies.services import fork_assembly, fixate, assembly_to_cart, assembly_to_request_goods
 from assemblies.services.goods import iter_assembly_lines
 from configurator.api.serializers import (
@@ -166,6 +166,25 @@ class AssemblyExpandView(APIView):
             resolve_all_components(assembly)
 
         return Response(AssemblyRequirementsSerializer(assembly).data)
+
+
+class AssemblyRecomputeDerivationsView(APIView):
+    """POST /api/configurator/assemblies/{id}/recompute-derivations/.
+
+    Отладочное обновление автоподстановки: пересчитывает cascade_params по всем
+    выбранным родителям заново (без пересоздания аксессуаров) и возвращает
+    обновлённую сборку.
+    """
+
+    permission_classes = [AllowAny]
+
+    def post(self, request, pk):
+        assembly = get_object_or_404(AssemblyRequirements, pk=pk)
+        result = recompute_all_derivations(assembly)
+        return Response({
+            'recomputed': result,
+            'assembly': AssemblyRequirementsSerializer(assembly).data,
+        })
 
 
 class AssemblyForkView(APIView):
@@ -504,7 +523,7 @@ def _build_filter_schema_fields(et):
 
     # Параметры, задаваемые глобально (Exd/климат) — не дублируем их
     # в форме отдельного компонента.
-    global_only = {'exd_id', 'climate', 'work_temp_min', 'work_temp_max'}
+    global_only = {'exd_id', 'climate', 'work_temp_min', 'work_temp_max', 'ip_id'}
 
     fields = []
     for fd in filter_defs:
@@ -551,6 +570,19 @@ class FilterSchemaView(APIView):
             'equipment_type_name': et.name,
             'fields': fields,
         })
+
+
+class IpOptionsView(APIView):
+    """GET /api/configurator/ip-options/ — активные IpOption для глобального фильтра IP."""
+    permission_classes = [AllowAny]
+
+    def get(self, request):
+        from params.models import IpOption
+        options = IpOption.objects.filter(is_active=True).order_by('sorting_order', 'name')
+        return Response([
+            {'id': o.id, 'name': o.name or o.code or str(o), 'code': o.code or ''}
+            for o in options
+        ])
 
 
 class DerivationOptionsView(APIView):

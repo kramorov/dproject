@@ -66,6 +66,8 @@ class ComponentRequirementSerializer(serializers.ModelSerializer):
         return obj.assembly_ref.name or f'#{obj.assembly_ref_id}'
 
     def get_group_type(self, obj):
+        if obj.group_type:
+            return obj.group_type
         meta = obj.accessory_meta or {}
         if meta.get('group_type'):
             return meta['group_type']

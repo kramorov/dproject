@@ -124,6 +124,7 @@ fd_temp_min = FilterDefinition(
     label='Температура от, °С',
     label_i18n={'en': 'Temperature from, °C', 'cn': '最低温度, °C'},
     order=10,
+    global_key='temp_min',
 )
 
 

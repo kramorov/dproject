@@ -52,6 +52,7 @@ def build_assembly_snapshot(assembly: AssemblyRequirements) -> dict:
                 "selected_sku_code": cr.selected_sku.code if cr.selected_sku else None,
                 "selected_product_specs": cr.selected_product_specs or {},
                 "accessory_meta": cr.accessory_meta or {},
+                "group_type": cr.group_type,
             })
 
             if cr.assembly_ref_id and cr.assembly_ref_id not in seen:

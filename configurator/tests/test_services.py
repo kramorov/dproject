@@ -40,7 +40,11 @@ from configurator.services.filter_engine import (
     filter_by_requirements,
     select_product,
 )
-from configurator.services.cascade import cascade_after_select, resolve_derivation_params
+from configurator.services.cascade import (
+    cascade_after_select,
+    resolve_derivation_params,
+    recompute_all_derivations,
+)
 
 
 # ═══════════════════════════════════════════════════════════════════
@@ -310,6 +314,30 @@ class FilterEngineTest(unittest.TestCase):
         result = filter_by_requirements(self.cr)
         # Каталожный механизм релаксацию не делает — жёсткий фильтр.
         self.assertFalse(result['relaxed'])
+
+    def test_global_key_mapping(self):
+        """Глобальные требования (exd/ip/temp) маппятся в локальные param_name
+        через FilterDefinition.global_key (без хардкода exd_id/work_temp_*)."""
+        from params.models import IpOption
+        from configurator.services.filter_engine import _build_filter_params
+
+        ip = IpOption.objects.filter(is_active=True).first()
+        if not ip:
+            self.skipTest("No IpOption in DB")
+
+        self.assembly.global_requirements = {
+            'ip': ip.id, 'temp_min': -40, 'temp_max': 60,
+        }
+        self.assembly.save()
+        self.cr.own_requirements = {}
+        self.cr.cascade_params = None
+        self.cr.save()
+
+        params = _build_filter_params(self.cr)
+
+        self.assertEqual(params.get('ip_id'), ip.id)
+        self.assertEqual(params.get('work_temp_min'), -40)
+        self.assertEqual(params.get('work_temp_max'), 60)
 
 
 # ═══════════════════════════════════════════════════════════════════
@@ -745,3 +773,112 @@ class DerivationRuleExtendedTest(unittest.TestCase):
             self._resolve(rule, product={'name': 'G1/4'}),
             {'thread_size': '1/4'},
         )
+
+
+# ═══════════════════════════════════════════════════════════════════
+# 7. recompute_all_derivations (отладочная перечитывалка правил)
+# ═══════════════════════════════════════════════════════════════════
+
+class RecomputeDerivationsTest(unittest.TestCase):
+    """Тесты recompute_all_derivations."""
+
+    def setUp(self):
+        import time
+        self._ts = time.time()
+        self.lsb_et = EquipmentType.objects.get(code='lsb')
+        self.cg_et = EquipmentType.objects.get(code='cable-gland')
+        self.cg = CompositionGroup.objects.get(code='pa-kit', is_active=True)
+        self.assembly = AssemblyRequirements.objects.create(
+            composition_group=self.cg, status='draft',
+        )
+        self.sku, _ = SKU.objects.get_or_create(
+            code='test-recompute-sku', defaults={'name': 'Test Recompute SKU'},
+        )
+        self._cleanup_rules = []
+
+    def tearDown(self):
+        for rule in self._cleanup_rules:
+            try:
+                rule.delete()
+            except Exception:
+                pass
+        try:
+            self.assembly.delete()
+        except Exception:
+            pass
+
+    def _rule(self, **kwargs):
+        kwargs.setdefault('is_active', True)
+        kwargs.setdefault('code', f"recompute-{len(self._cleanup_rules)}-{self._ts}")
+        rule = DerivationRule.objects.create(**kwargs)
+        self._cleanup_rules.append(rule)
+        return rule
+
+    def _make_parent_child(self):
+        parent = ComponentRequirement.objects.create(
+            assembly=self.assembly, equipment_type=self.lsb_et,
+            path='1', level=1, order=1,
+            selected_sku=self.sku,
+            selected_product_specs={'name': 'OLD'},
+        )
+        child = ComponentRequirement.objects.create(
+            assembly=self.assembly, equipment_type=self.cg_et,
+            parent=parent, path='1/1', level=2, order=2,
+            status='selected',
+            selected_sku=self.sku,
+            selected_product_specs={'name': 'child-old'},
+            cascade_params={'thread_size': 'OLD'},
+        )
+        return parent, child
+
+    def test_recompute_updates_cascade_and_resets_selection(self):
+        self._rule(
+            source_type=self.lsb_et, target_type=self.cg_et,
+            source_product_field='name', target_param='thread_size',
+        )
+        parent, child = self._make_parent_child()
+        parent.selected_product_specs = {'name': 'NEW'}
+        parent.save()
+
+        result = recompute_all_derivations(self.assembly)
+
+        self.assertGreaterEqual(result['changed'], 1)
+        child.refresh_from_db()
+        self.assertEqual(child.cascade_params.get('thread_size'), 'NEW')
+        self.assertIsNone(child.selected_sku)
+        self.assertIsNone(child.selected_product_specs)
+        self.assertEqual(child.status, 'pending')
+
+    def test_recompute_clears_removed_rule_cascade(self):
+        rule = self._rule(
+            source_type=self.lsb_et, target_type=self.cg_et,
+            source_product_field='name', target_param='thread_size',
+        )
+        _parent, child = self._make_parent_child()
+        rule.is_active = False
+        rule.save(update_fields=['is_active'])
+
+        result = recompute_all_derivations(self.assembly)
+
+        self.assertGreaterEqual(result['changed'], 1)
+        child.refresh_from_db()
+        self.assertEqual(child.cascade_params, {})
+        self.assertIsNone(child.selected_sku)
+
+    def test_recompute_preserves_own_requirements_status(self):
+        self._rule(
+            source_type=self.lsb_et, target_type=self.cg_et,
+            source_product_field='name', target_param='thread_size',
+        )
+        parent, child = self._make_parent_child()
+        parent.selected_product_specs = {'name': 'NEW'}
+        parent.save()
+        child.own_requirements = {'body_material': 'нерж'}
+        child.save(update_fields=['own_requirements'])
+
+        recompute_all_derivations(self.assembly)
+
+        child.refresh_from_db()
+        self.assertEqual(child.cascade_params.get('thread_size'), 'NEW')
+        self.assertEqual(child.status, 'requirements_filled')
+        self.assertEqual(child.own_requirements, {'body_material': 'нерж'})

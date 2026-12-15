@@ -110,6 +110,7 @@ class FilterDefinition:
             parameter_rule_code: str = None,
             group: str = None,
             visible_when: Dict[str, List[str]] = None,
+            global_key: str = None,
     ):
         self.param_name = param_name
         self.model_field = model_field
@@ -131,6 +132,9 @@ class FilterDefinition:
         self.default_value = default_value
         self.mandatory = mandatory
         self.parameter_rule_code = parameter_rule_code
+        # global_key: канонический ключ глобального требования (exd/ip/temp_min/
+        # temp_max), которому соответствует этот фильтр. None — не глобальный.
+        self.global_key = global_key
         # ── Frontend presentation hints ──
         # group: человекочитаемая метка блока, в который фронт группирует фильтр
         #   (например «Диаметры»); None — обычный ряд без группировки.

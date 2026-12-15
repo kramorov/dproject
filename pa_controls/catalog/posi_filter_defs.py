@@ -119,6 +119,7 @@ fd_ip = FilterDefinition(
     label='IP',
     label_i18n={'en': 'IP', 'cn': 'IP'},
     order=10,
+    global_key='ip',
 )
 
 fd_temp_min = FilterDefinition(
@@ -130,6 +131,7 @@ fd_temp_min = FilterDefinition(
     label='Температура от',
     label_i18n={'en': 'Temperature from', 'cn': '温度从'},
     order=11,
+    global_key='temp_min',
 )
 
 fd_temp_max = FilterDefinition(
@@ -141,6 +143,7 @@ fd_temp_max = FilterDefinition(
     label='Температура до',
     label_i18n={'en': 'Temperature to', 'cn': '温度至'},
     order=12,
+    global_key='temp_max',
 )
 
 fd_exd = FilterDefinition(
@@ -152,6 +155,7 @@ fd_exd = FilterDefinition(
     label='Взрывозащита',
     label_i18n={'en': 'Explosion protection', 'cn': '防爆'},
     order=13,
+    global_key='exd',
 )
 
 POSI_FILTER_DEFINITIONS = [

@@ -145,6 +145,7 @@ const routes = [
   { path: '/selector/pa', component: () => import('../pages/PaSelectionPage.vue'), meta: { title: 'Подбор ПП', section: 'selector_pa' } },
   { path: '/configurator/pa-kit', component: () => import('../pages/ConfiguratorPaKitPage.vue'), meta: { title: 'Конфигуратор ПП' } },
   { path: '/selector/complex', component: () => import('../pages/ComplexSelectionPage.vue'), meta: { title: 'Комплексный подбор оборудования' } },
+  { path: '/selector/complex/:assemblyId', component: () => import('../pages/ComplexSelectionPage.vue'), meta: { title: 'Редактирование сборки' } },
   { path: '/ai-assistant', component: () => import('../pages/AiAssistantPage.vue'), meta: { title: 'AI Ассистент' } },
   { path: '/ai-debug', component: () => import('../pages/AiDebugPage.vue'), meta: { title: 'AI Отладка', object: 'ai.debug', action: 'view' } },
   { path: '/demo/question-graph', component: () => import('../pages/QuestionGraphDemo.vue'), meta: { title: 'Граф вопросов-ответов' } },

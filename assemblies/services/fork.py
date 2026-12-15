@@ -85,6 +85,7 @@ def _clone_components(source: AssemblyRequirements, clone: AssemblyRequirements)
             selected_sku=cr.selected_sku,
             selected_product_specs=copy.deepcopy(cr.selected_product_specs),
             accessory_meta=copy.deepcopy(cr.accessory_meta),
+            group_type=cr.group_type,
             status=cr.status,
         )
         parent_map[cr.id] = new_cr

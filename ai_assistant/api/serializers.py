@@ -176,6 +176,10 @@ class CompositionGroupTreeSerializer(serializers.ModelSerializer):
         for ref in obj.references.filter(is_active=True).order_by("sorting_order", "name"):
             data = CompositionGroupTreeSerializer(ref).data
             data["item_type"] = "reference"
+            link = obj.reference_out.filter(to_group=ref).first()
+            if link and link.group_type:
+                data["group_type"] = link.group_type
+            data["group_type_override"] = link.group_type if link else None
             ref_nodes.append(data)
         return et_nodes + cg_nodes + ref_nodes
 

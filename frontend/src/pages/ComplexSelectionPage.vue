@@ -7,63 +7,88 @@
 
     <!-- ── Точка входа: выбор вида оборудования ── -->
     <div v-if="!assembly" class="section start-screen">
-      <h2>Выберите вид оборудования</h2>
-      <select v-model="selectedEquipmentTypeId" class="type-select" @change="onEquipmentTypeChange">
-        <option :value="null">— Выберите тип —</option>
-        <option v-for="et in equipmentTypes" :key="et.id" :value="et.id">
-          {{ et.name }}{{ et.code ? ` (${et.code})` : '' }}
-        </option>
-      </select>
+      <template v-if="isEditing && loadFailed">
+        <h2>Сборка не найдена</h2>
+        <p class="error-msg">{{ error }}</p>
+        <button class="btn-secondary" @click="$router.push('/admin/assemblies')">← К списку сборок</button>
+      </template>
+      <template v-else>
+        <h2>Выберите вид оборудования</h2>
+        <select v-model="selectedEquipmentTypeId" class="type-select" @change="onEquipmentTypeChange">
+          <option :value="null">— Выберите тип —</option>
+          <option v-for="et in selectableEquipmentTypes" :key="et.id" :value="et.id">
+            {{ et.name }}{{ et.code ? ` (${et.code})` : '' }}
+          </option>
+        </select>
 
-      <!-- Несколько составов под один тип → выбор кита -->
-      <div v-if="selectedEquipmentTypeId && matchingKits.length > 1" class="kit-picker">
-        <p class="hint">Для этого вида найдено несколько составов. Выберите нужный:</p>
-        <div class="cg-list">
-          <button v-for="kit in matchingKits" :key="kit.id"
-                  class="cg-card" @click="createAssembly(kit.id)">
-            <strong>{{ kit.name || kit.code }}</strong>
-            <small>{{ kit.code }}</small>
-          </button>
+        <!-- Несколько составов под один тип → выбор кита -->
+        <div v-if="selectedEquipmentTypeId && matchingKits.length > 1" class="kit-picker">
+          <p class="hint">Для этого вида найдено несколько составов. Выберите нужный:</p>
+          <div class="cg-list">
+            <button v-for="kit in matchingKits" :key="kit.id"
+                    class="cg-card" @click="createAssembly(kit.id)">
+              <strong>{{ kit.name || kit.code }}</strong>
+              <small>{{ kit.code }}</small>
+            </button>
+          </div>
         </div>
-      </div>
 
-      <!-- Нет состава -->
-      <div v-if="selectedEquipmentTypeId && matchingKits.length === 0 && !creating" class="hint">
-        Для этого вида оборудования нет состава (CompositionGroup).
-        Настройте его в «Skill Config» → «Дерево».
-      </div>
+        <!-- Нет состава -->
+        <div v-if="selectedEquipmentTypeId && matchingKits.length === 0 && !creating" class="hint">
+          Для этого вида оборудования нет состава (CompositionGroup).
+          Настройте его в «Skill Config» → «Дерево».
+        </div>
 
-      <div v-if="creating" class="hint">Создание сборки...</div>
-      <div v-if="error" class="error-msg">{{ error }}</div>
+        <div v-if="creating" class="hint">Создание сборки...</div>
+        <div v-if="error" class="error-msg">{{ error }}</div>
+      </template>
     </div>
 
     <!-- ── Основной интерфейс: дерево + детали ── -->
     <div class="layout" v-else>
+      <div v-if="isFixed" class="fixed-banner">🔒 Сборка закреплена — просмотр доступен, редактирование заблокировано.</div>
       <aside class="tree-panel">
         <h3>Состав</h3>
         <ul class="tree">
           <li v-for="node in flatTree" :key="node.id"
-              :class="{
-                active: selectedComponentId === node.id,
-                virtual: !node.equipment_type_code,
-                disabled: isNodeDisabled(node),
-                skipped: node.status === 'skipped'
-              }"
+              :class="[
+                'tree-node',
+                'cg-type-' + (node.group_type || 'required'),
+                {
+                  active: selectedComponentId === node.id,
+                  virtual: !node.equipment_type_code,
+                  disabled: isNodeDisabled(node),
+                  skipped: node.status === 'skipped',
+                },
+              ]"
               :style="{ paddingLeft: (node.level * 14) + 'px' }"
               @click="selectComponent(node)">
-            <input v-if="!isInstance(node)" type="checkbox"
-                   :checked="node.included !== false"
-                   :disabled="isNodeDisabled(node) || isRequired(node)"
-                   @click.stop
-                   @change="toggleIncluded(node, $event)" />
-            <span class="status-dot" :class="node.status"></span>
-            <span class="node-label">{{ nodeLabel(node) }}</span>
-            <span v-if="isSelected(node)" class="selected-badge">✓</span>
+            <div class="node-row">
+              <input v-if="!isInstance(node)" type="checkbox"
+                     :checked="node.included !== false"
+                     :disabled="isNodeDisabled(node) || isRequired(node) || isFixed"
+                     @click.stop
+                     @change="toggleIncluded(node, $event)" />
+              <span v-else class="toggle-spacer"></span>
+              <span class="status-dot" :class="node.status"></span>
+              <span class="node-label">{{ nodeLabel(node) }}</span>
+              <span v-if="groupTypeLabel(node.group_type)" class="node-group-badge" :class="node.group_type">{{ groupTypeLabel(node.group_type) }}</span>
+              <span v-if="isSelected(node)" class="selected-badge">✓</span>
+            </div>
+            <a v-if="node.selected_sku && skuCode(node)"
+               :href="'/sku/' + node.selected_sku"
+               target="_blank" rel="noopener"
+               class="node-sku"
+               :class="{ inactive: node.included === false }"
+               @click.stop>{{ skuCode(node) }}</a>
           </li>
         </ul>
         <div class="actions">
-          <button class="btn-secondary btn-small" @click="reset">← Сменить тип</button>
+          <button class="btn-secondary btn-small" @click="exitEditor">{{ isEditing ? '← К списку' : '← Сменить тип' }}</button>
           <button class="btn-primary btn-small" @click="refreshAssembly">🔄 Обновить</button>
+          <button class="btn-secondary btn-small" @click="recomputeDerivations" :disabled="recomputingDerivations || isFixed">
+            {{ recomputingDerivations ? 'Обновление…' : '🧪 Обновить автоподстановку' }}
+          </button>
         </div>
       </aside>
 
@@ -76,16 +101,16 @@
           </div>
           <div class="save-row">
             <input v-model="assemblyName" class="name-input" placeholder="Название сборки" />
-            <button class="btn-secondary btn-small" @click="saveAssemblyName" :disabled="saving">
+            <button class="btn-secondary btn-small" @click="saveAssemblyName" :disabled="saving || isFixed">
               {{ saving ? 'Сохранение…' : '💾 Сохранить' }}
             </button>
-            <button class="btn-secondary btn-small" @click="fixateAssembly" :disabled="fixating">
+            <button class="btn-secondary btn-small" @click="fixateAssembly" :disabled="fixating || isFixed">
               {{ fixating ? 'Закрепление…' : '🔒 Закрепить' }}
             </button>
             <span class="assembly-id">#{{ assembly.id }}</span>
           </div>
           <div class="save-row">
-            <button class="btn-secondary btn-small" @click="openModulePicker">📦 Вставить модуль</button>
+            <button class="btn-secondary btn-small" @click="openModulePicker" :disabled="isFixed">📦 Вставить модуль</button>
           </div>
           <div v-if="isComplete" class="bom-block">
             <div class="bom-ready">✅ Сборка укомплектована</div>
@@ -105,46 +130,49 @@
           </div>
         </section>
 
-        <section class="section">
-          <h2>🌍 Глобальные требования</h2>
-          <div class="global-grid">
-            <div class="global-col">
-              <ExdFilter :all-options="[]" @update:modelValue="onExdChange" />
+        <section class="section global-section">
+          <h2>
+            🌍 Глобальные требования
+            <button class="btn-secondary btn-small global-toggle" @click="globalExpanded = !globalExpanded">
+              {{ globalExpanded ? 'Свернуть' : 'Развернуть' }}
+            </button>
+          </h2>
+          <fieldset v-show="globalExpanded" :disabled="isFixed" class="global-fieldset">
+            <div class="global-grid global-grid-3">
+              <div class="global-col">
+                <ExdFilter :all-options="[]" @update:modelValue="onExdChange" @update:description="onExdDescription" />
+              </div>
+              <div class="global-col">
+                <ClimateFilter @update:temps="onClimateChange" />
+              </div>
+              <div class="global-col global-ip">
+                <label>IP защита</label>
+                <select :value="globalReqs.ip" @change="onIpChange">
+                  <option :value="null">— Не указано —</option>
+                  <option v-for="ip in ipOptions" :key="ip.id" :value="ip.id">{{ ip.name }}</option>
+                </select>
+              </div>
             </div>
-            <div class="global-col">
-              <ClimateFilter @update:temps="onClimateChange" />
-            </div>
+          </fieldset>
+          <div v-show="!globalExpanded" class="global-summary-line">
+            <template v-if="globalSummary.length">
+              <span v-for="(row, i) in globalSummary" :key="row.label">
+                <span class="global-summary-label">{{ row.label }}:</span>
+                <span class="global-summary-value">{{ row.value }}</span><template v-if="i < globalSummary.length - 1"> · </template>
+              </span>
+            </template>
+            <span v-else class="hint">Не заданы</span>
           </div>
         </section>
-
-        <div class="component-tabs" v-if="selectionNodes.length">
-          <button v-for="node in selectionNodes" :key="node.id"
-                  class="component-tab"
-                  :class="{ active: selectedComponentId === node.id, skipped: node.status === 'skipped' }"
-                  @click="selectComponent(node)">
-            <span class="status-dot" :class="node.status"></span>
-            <span>{{ nodeLabel(node) }}</span>
-          </button>
-        </div>
 
         <section class="section" v-if="selectedComponent && selectedComponent.status !== 'skipped'">
           <h2>
             📋 {{ nodeLabel(selectedComponent) }}
             <span class="badge" v-if="selectedComponent.status === 'selected'">выбран</span>
             <span class="badge badge-filtered" v-if="selectedComponent.status === 'filtered'">кандидаты</span>
-          </h2>
-
-          <div class="include-row" v-if="selectedComponent.equipment_type_code && !isInstance(selectedComponent)">
-            <label>
-              <input type="checkbox"
-                     :checked="selectedComponent.included !== false"
-                     :disabled="isRequired(selectedComponent)"
-                     @change="toggleIncluded(selectedComponent, $event)" />
-              Нужно в сборке
-            </label>
-            <span class="badge" v-if="isRequired(selectedComponent)">обязательный</span>
+            <span class="badge badge-required" v-if="isRequired(selectedComponent)">обязательный</span>
             <span class="badge badge-optional" v-else-if="selectedComponent.group_type === 'optional'">опциональный</span>
-          </div>
+          </h2>
 
           <div v-if="!selectedComponent.equipment_type_code || isSlot(selectedComponent)" class="hint">
             Это группа компонентов. Отметьте «Нужно в сборке» и подберите вложенные позиции.
@@ -155,27 +183,30 @@
             <div v-else-if="filterSchema && filterSchema.fields && filterSchema.fields.length">
               <div class="grid-3">
                 <div class="field" v-for="field in filterSchema.fields" :key="field.param_name">
-                  <label>{{ field.label }}</label>
-                  <div v-if="isDerived(field)" class="derived-field">
-                    <span class="derived-value">{{ derivedValue(field) }}</span>
-                    <span class="derived-badge">из модели</span>
-                  </div>
-                  <select v-else-if="field.options && field.options.length"
-                          v-model="ownReqs[field.param_name]"
-                          @change="saveOwnReqs">
+                  <label>
+                    {{ field.label }}
+                    <span v-if="isDerived(field)" class="derived-badge" title="Подставлено автоматически — можно изменить">авто</span>
+                  </label>
+                  <select v-if="field.options && field.options.length"
+                          :value="effectiveValue(field)"
+                          :disabled="isFixed"
+                          @change="onFieldChange(field, $event)">
                     <option :value="null">— Не указано —</option>
-                    <option v-for="opt in field.options" :key="opt.id" :value="opt.id">{{ opt.name }}</option>
+                    <option v-for="opt in fieldOptions(field)" :key="opt.id" :value="opt.id">{{ opt.name }}</option>
                   </select>
                   <input v-else-if="isNumeric(field)" type="number"
-                         v-model.number="ownReqs[field.param_name]"
-                         @change="saveOwnReqs" />
-                  <input v-else type="text" v-model="ownReqs[field.param_name]"
-                         @change="saveOwnReqs" />
+                         :value="effectiveValue(field)"
+                         :disabled="isFixed"
+                         @change="onFieldChange(field, $event)" />
+                  <input v-else type="text"
+                         :value="effectiveValue(field)"
+                         :disabled="isFixed"
+                         @change="onFieldChange(field, $event)" />
                 </div>
               </div>
 
               <div class="actions">
-                <button class="btn-primary" @click="runFilter" :disabled="filtering">
+                <button class="btn-primary" @click="runFilter" :disabled="filtering || isFixed">
                   {{ filtering ? 'Подбор...' : '🔍 Подобрать' }}
                 </button>
               </div>
@@ -202,7 +233,7 @@
                     </div>
                   </div>
                   <button class="btn-select" @click="selectProduct(c.id)"
-                          :disabled="selecting === c.id">
+                          :disabled="selecting === c.id || isFixed">
                     {{ isCandidateSelected(c) ? '✓ Выбран' : 'Выбрать' }}
                   </button>
                 </div>
@@ -255,7 +286,10 @@ export default {
       selectedEquipmentTypeId: null,
       assembly: null,
       selectedComponentId: null,
-      globalReqs: { temp_min: null, temp_max: null, exd: null, pressure: 6 },
+      globalReqs: { temp_min: null, temp_max: null, exd: null, ip: null },
+      ipOptions: [],
+      globalExpanded: true,
+      exdDescription: '',
       assemblyName: 'Комплексный подбор',
       saving: false,
       fixating: false,
@@ -273,11 +307,51 @@ export default {
       error: '',
       bom: null,
       bomLoading: false,
+      recomputingDerivations: false,
+      loadFailed: false,
     }
   },
   computed: {
     // Киты = корневые CompositionGroup (без parent), у которых выбранный
     // equipment_type входит в собственный equipment_types (основной вид).
+    isEditing() {
+      return this.$route.params.assemblyId != null
+    },
+    isFixed() {
+      return this.assembly?.status === 'fixed'
+    },
+    // Типы оборудования, которые реально являются «входом» в сборку:
+    // присутствуют в equipment_types хотя бы одной корневой CompositionGroup.
+    entryTypeIds() {
+      const ids = new Set()
+      for (const cg of this.compositionGroups) {
+        if (cg.parent !== null && cg.parent !== undefined) continue
+        for (const id of (cg.equipment_types || [])) ids.add(id)
+      }
+      return ids
+    },
+    selectableEquipmentTypes() {
+      return this.equipmentTypes.filter(et => this.entryTypeIds.has(et.id))
+    },
+    globalSummary() {
+      const g = this.globalReqs || {}
+      const out = []
+      const temp = []
+      if (g.climate_designation) temp.push(g.climate_designation)
+      if (g.temp_min != null || g.temp_max != null) {
+        temp.push(`${g.temp_min ?? '…'}…${g.temp_max ?? '…'} °C`)
+      }
+      if (temp.length) out.push({ label: 'Климат', value: temp.join(' · ') })
+      if (g.exd != null) {
+        const v = this.exdDescription || (Array.isArray(g.exd) ? `задано (${g.exd.length})` : 'задано')
+        out.push({ label: 'Взрывозащита', value: v })
+      }
+      if (g.ip != null) {
+        const ip = this.ipOptions.find(o => o.id === g.ip)
+        out.push({ label: 'IP', value: ip ? (ip.name || ip.code) : String(g.ip) })
+      }
+      return out
+    },
     matchingKits() {
       if (!this.selectedEquipmentTypeId) return []
       return this.compositionGroups.filter(cg => {
@@ -316,9 +390,15 @@ export default {
       if (val) this.loadBom()
       else this.bom = null
     },
+    '$route.params.assemblyId'(newId) {
+      if (newId) this.loadAssembly(Number(newId))
+      else this.reset()
+    },
   },
   async mounted() {
-    await Promise.all([this._loadEquipmentTypes(), this._loadCompositionGroups()])
+    await Promise.all([this._loadEquipmentTypes(), this._loadCompositionGroups(), this._loadIpOptions()])
+    const id = this.$route.params.assemblyId
+    if (id) await this.loadAssembly(Number(id))
   },
   methods: {
     async _loadEquipmentTypes() {
@@ -332,6 +412,12 @@ export default {
         const { data } = await api.get('/ai-assistant/composition-groups/')
         this.compositionGroups = Array.isArray(data) ? data : (data.results || [])
       } catch (e) { console.warn('Failed to load composition groups', e) }
+    },
+    async _loadIpOptions() {
+      try {
+        const { data } = await api.get('/configurator/ip-options/')
+        this.ipOptions = Array.isArray(data) ? data : []
+      } catch (e) { console.warn('Failed to load IP options', e) }
     },
 
     async onEquipmentTypeChange() {
@@ -360,12 +446,68 @@ export default {
       } finally { this.creating = false }
     },
 
+    // Загрузка существующей сборки для редактирования (/selector/complex/:id).
+    async loadAssembly(id) {
+      this.error = ''
+      this.loadFailed = false
+      this.ownReqs = {}
+      this.cascadeReqs = {}
+      this.filterSchema = null
+      this.filterResults = null
+      this.bom = null
+      this.exdDescription = ''
+      try {
+        const { data } = await api.get(`/configurator/assemblies/${id}/`)
+        this.assembly = data
+        this.assemblyName = data.name || this.assemblyName
+        this.globalReqs = {
+          temp_min: null, temp_max: null, exd: null, ip: null,
+          ...(data.global_requirements || {}),
+        }
+        this.selectedComponentId = null
+      } catch (e) {
+        this.loadFailed = true
+        this.assembly = null
+        this.error = e.response?.data?.error || e.displayMessage || 'Ошибка загрузки сборки'
+      }
+    },
+
     async refreshAssembly() {
       if (!this.assembly) return
       try {
         const { data } = await api.get(`/configurator/assemblies/${this.assembly.id}/`)
         this.assembly = data
       } catch (e) { console.warn('Refresh failed', e) }
+    },
+
+    // Отладочная перечитывалка DerivationRule: применяем правила к текущему
+    // состоянию сборки заново без перезагрузки страницы.
+    async recomputeDerivations() {
+      if (!this.assembly || this.isFixed) return
+      this.recomputingDerivations = true
+      try {
+        const { data } = await api.post(
+          `/configurator/assemblies/${this.assembly.id}/recompute-derivations/`,
+          {}
+        )
+        const sid = this.selectedComponentId
+        this.assembly = data.assembly || data
+        if (sid) {
+          const node = this.flatTree.find(n => n.id === sid)
+          if (node) this.selectComponent(node)
+          else {
+            this.selectedComponentId = null
+            this.ownReqs = {}
+            this.cascadeReqs = {}
+            this.filterSchema = null
+            this.filterResults = null
+          }
+        }
+      } catch (e) {
+        this.error = e.response?.data?.error || e.displayMessage || 'Ошибка обновления автоподстановки'
+      } finally {
+        this.recomputingDerivations = false
+      }
     },
 
     async loadBom() {
@@ -379,7 +521,7 @@ export default {
     },
 
     async saveAssemblyName() {
-      if (!this.assembly) return
+      if (!this.assembly || this.isFixed) return
       this.saving = true
       try {
         await api.patch(`/configurator/assemblies/${this.assembly.id}/`, { name: this.assemblyName })
@@ -388,7 +530,7 @@ export default {
     },
 
     async fixateAssembly() {
-      if (!this.assembly) return
+      if (!this.assembly || this.isFixed) return
       this.fixating = true
       try {
         await api.post(`/configurator/assemblies/${this.assembly.id}/fixate/`, {})
@@ -412,7 +554,7 @@ export default {
     },
 
     async addModule() {
-      if (!this.assembly || !this.selectedModuleId) return
+      if (!this.assembly || !this.selectedModuleId || this.isFixed) return
       try {
         await api.post(`/configurator/assemblies/${this.assembly.id}/add-module/`, {
           assembly_ref_id: this.selectedModuleId,
@@ -433,6 +575,18 @@ export default {
       this.filterResults = null
       this.error = ''
       this.bom = null
+      this.loadFailed = false
+      this.exdDescription = ''
+    },
+
+    // В режиме редактирования — назад к списку сборок; в режиме создания —
+    // сброс к выбору вида оборудования.
+    exitEditor() {
+      if (this.isEditing) {
+        this.$router.push('/admin/assemblies')
+      } else {
+        this.reset()
+      }
     },
 
     nodeLabel(node) {
@@ -445,6 +599,17 @@ export default {
         label = `${label} — ${meta.purpose}`
       }
       return label
+    },
+
+    groupTypeLabel(gt) {
+      if (gt === 'required') return 'обязателен'
+      if (gt === 'xor') return 'xor'
+      return ''
+    },
+
+    skuCode(node) {
+      const s = node.selected_product_specs || {}
+      return s.code || s.body_code || s.sku_code || ''
     },
 
     isModule(node) {
@@ -506,8 +671,16 @@ export default {
       this.globalReqs.exd = exdIds && exdIds.length ? exdIds : null
       this.saveGlobalReqs()
     },
+    onExdDescription(v) {
+      this.exdDescription = v || ''
+    },
+    onIpChange(event) {
+      const raw = event.target.value
+      this.globalReqs.ip = (raw === '' || raw == null) ? null : Number(raw)
+      this.saveGlobalReqs()
+    },
     async saveGlobalReqs() {
-      if (!this.assembly) return
+      if (!this.assembly || this.isFixed) return
       try {
         await api.patch(`/configurator/assemblies/${this.assembly.id}/`, {
           global_requirements: this.globalReqs,
@@ -528,6 +701,7 @@ export default {
     },
 
     async toggleIncluded(node, event) {
+      if (this.isFixed) return
       const included = event.target.checked
       try {
         const { data } = await api.patch(`/configurator/components/${node.id}/requirements/`, { included })
@@ -569,11 +743,45 @@ export default {
       return ['gte', 'lte', 'min', 'max', 'temp_min', 'temp_max'].includes(field.filter_type)
     },
 
-    derivedValue(field) {
-      const v = this.cascadeReqs[field.param_name]
-      if (v === undefined || v === null || v === '') return '—'
-      const opt = (field.options || []).find(o => o.id === v)
-      return opt ? opt.name : String(v)
+    // Показывает собственное значение, а если его нет — подставленное из каскада
+    // (автоподстановка). Редактируется: изменение пишется в own_requirements и
+    // перекрывает каскад.
+    effectiveValue(field) {
+      const k = field.param_name
+      const own = this.ownReqs[k]
+      if (own !== undefined && own !== null && own !== '') return own
+      const c = this.cascadeReqs[k]
+      if (c === undefined || c === null || c === '') return null
+      return c
+    },
+
+    // Опции селекта + текущее значение, если его нет в каталоге (иначе
+    // подставленное значение молча покажется «не указано»).
+    fieldOptions(field) {
+      const opts = field.options || []
+      const current = this.effectiveValue(field)
+      if (current === null || current === undefined || current === '') return opts
+      if (opts.some(o => String(o.id) === String(current))) return opts
+      return [...opts, { id: current, name: `— ${current} —` }]
+    },
+
+    onFieldChange(field, event) {
+      const raw = event.target.value
+      let value
+      if (field.options && field.options.length) {
+        const opt = field.options.find(o => String(o.id) === String(raw))
+        value = opt ? opt.id : (raw === '' || raw == null ? null : raw)
+      } else if (this.isNumeric(field)) {
+        value = raw === '' || raw == null ? null : Number(raw)
+      } else {
+        value = raw
+      }
+      if (value === null || value === '') {
+        this.ownReqs[field.param_name] = null
+      } else {
+        this.ownReqs[field.param_name] = value
+      }
+      this.saveOwnReqs()
     },
 
     async _loadFilterSchema(etId) {
@@ -586,7 +794,7 @@ export default {
     },
 
     async saveOwnReqs() {
-      if (!this.selectedComponentId) return
+      if (!this.selectedComponentId || this.isFixed) return
       const clean = {}
       for (const [k, v] of Object.entries(this.ownReqs)) {
         if (v !== null && v !== '' && v !== undefined) clean[k] = v
@@ -601,7 +809,7 @@ export default {
     },
 
     async runFilter() {
-      if (!this.selectedComponentId) return
+      if (!this.selectedComponentId || this.isFixed) return
       this.filtering = true; this.error = ''
       try {
         const { data } = await api.post(`/configurator/components/${this.selectedComponentId}/filter/`)
@@ -612,7 +820,7 @@ export default {
     },
 
     async selectProduct(productId) {
-      if (!this.selectedComponentId) return
+      if (!this.selectedComponentId || this.isFixed) return
       this.selecting = productId; this.error = ''
       try {
         const { data } = await api.post(`/configurator/components/${this.selectedComponentId}/select/`, {
@@ -660,25 +868,44 @@ h3 { margin: 0 0 8px; font-size: 1rem; }
 .cg-card strong { display: block; }
 .cg-card small { color: #888; }
 
-.layout { display: flex; gap: 16px; min-height: 70vh; }
+.layout { display: flex; gap: 16px; min-height: 70vh; flex-wrap: wrap; }
+.fixed-banner {
+  flex: 1 0 100%; padding: 8px 12px; border: 1px solid #f0c36d; border-radius: 6px;
+  background: #fff8e1; color: #8a6d3b; font-size: 0.85rem; font-weight: 600;
+}
 .tree-panel {
   width: 280px; min-width: 220px; background: #f8f8f8; border: 1px solid #e0e0e0;
   border-radius: 8px; padding: 12px; overflow-y: auto;
 }
+.tree-panel .actions { flex-wrap: wrap; }
 .detail-panel { flex: 1; min-width: 0; }
 
 .tree { list-style: none; padding: 0; margin: 0; }
-.tree li {
-  padding: 5px 6px; cursor: pointer; border-radius: 4px; font-size: 0.82rem;
-  display: flex; align-items: center; gap: 5px;
+.tree-node {
+  padding: 4px 6px; cursor: pointer; border-radius: 4px; font-size: 0.82rem;
+  border-left: 3px solid #3b82f6; margin: 4px 0; background: #fff;
 }
-.tree li:hover { background: #e8e8ff; }
-.tree li.active { background: #d0d0ff; font-weight: 600; }
-.tree li.virtual { font-style: italic; color: #888; }
-.tree li.disabled { opacity: 0.5; pointer-events: none; }
-.tree li.skipped { opacity: 0.4; }
-.tree li.skipped input[type=checkbox] { pointer-events: auto; }
-.tree li input[type=checkbox] { margin: 0; flex-shrink: 0; }
+.tree-node.cg-type-optional { border-left-color: #f59e0b; }
+.tree-node.cg-type-xor { border-left-color: #ef4444; }
+.tree-node:hover { background: #e8e8ff; }
+.tree-node.active { background: #d0d0ff; font-weight: 600; }
+.tree-node.virtual { font-style: italic; color: #888; }
+.tree-node.disabled { opacity: 0.5; pointer-events: none; }
+.tree-node.skipped { opacity: 0.5; }
+.tree-node.skipped input[type=checkbox] { pointer-events: auto; }
+.node-row { display: flex; align-items: center; gap: 5px; }
+.node-row input[type=checkbox] { margin: 0; flex-shrink: 0; }
+.toggle-spacer { width: 13px; flex-shrink: 0; }
+.node-label { flex: 1; min-width: 0; }
+.node-group-badge { font-size: 0.65rem; padding: 0 5px; border-radius: 8px; background: #e0e0e0; color: #666; white-space: nowrap; }
+.node-group-badge.required { background: #fee2e2; color: #b91c1c; }
+.node-group-badge.xor { background: #fee2e2; color: #b91c1c; }
+.node-sku {
+  display: block; margin: 3px 0 0 18px; font-size: 0.75rem; color: #2563eb;
+  font-family: monospace; text-decoration: none;
+}
+.node-sku:hover { text-decoration: underline; }
+.node-sku.inactive { opacity: 0.45; text-decoration: line-through; }
 
 .status-dot {
   width: 7px; height: 7px; border-radius: 50%; background: #ccc; flex-shrink: 0;
@@ -693,6 +920,7 @@ h3 { margin: 0 0 8px; font-size: 1rem; }
 .badge { font-size: 0.7rem; padding: 1px 6px; border-radius: 8px; background: #5cb85c; color: #fff; }
 .badge-filtered { background: #5bc0de; }
 .badge-optional { background: #f0ad4e; }
+.badge-required { background: #e53935; }
 
 .component-tabs { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 12px; }
 .component-tab {
@@ -709,15 +937,21 @@ h3 { margin: 0 0 8px; font-size: 1rem; }
 .include-row input[type=checkbox] { margin: 0; }
 
 .section { background: #fafafa; border: 1px solid #e0e0e0; border-radius: 8px; padding: 12px; margin-bottom: 12px; }
-.global-grid { display: grid; grid-template-columns: 1fr 1fr auto; gap: 16px; align-items: start; }
+.global-fieldset { border: none; margin: 0; padding: 0; }
+.global-toggle { margin-left: auto; }
+.global-summary-line { font-size: 0.85rem; padding: 8px 0; }
+.global-summary-label { color: #888; margin-right: 6px; }
+.global-summary-value { color: #333; font-weight: 500; }
+.global-grid { display: grid; gap: 16px; align-items: start; }
+.global-grid-3 { grid-template-columns: 2.6fr 1.8fr 0.5fr; }
 .global-col { min-width: 0; }
+.global-ip label { display: block; font-size: 0.75rem; color: #666; margin-bottom: 3px; }
+.global-ip select { width: 100%; padding: 6px 8px; border: 1px solid #ccc; border-radius: 4px; font-size: 0.85rem; }
 .grid-3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
 .field { display: flex; flex-direction: column; }
 .field label { font-size: 0.75rem; color: #666; margin-bottom: 3px; }
 .field select, .field input { padding: 6px 8px; border: 1px solid #ccc; border-radius: 4px; font-size: 0.85rem; }
-.derived-field { display: flex; align-items: center; gap: 6px; min-height: 30px; }
-.derived-value { font-size: 0.85rem; font-weight: 500; }
-.derived-badge { font-size: 0.7rem; padding: 1px 6px; border-radius: 8px; background: #e8e8e8; color: #666; }
+.derived-badge { font-size: 0.7rem; padding: 1px 6px; border-radius: 8px; background: #e3edff; color: #2563eb; margin-left: 4px; font-weight: 600; }
 
 .actions { margin: 12px 0; display: flex; gap: 8px; }
 .btn-primary { padding: 8px 20px; background: #2563eb; color: #fff; border: none; border-radius: 5px; cursor: pointer; font-size: 0.9rem; }

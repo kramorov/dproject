@@ -47,17 +47,29 @@ def _build_filter_params(component: ComponentRequirement) -> dict:
 
     Ключи — param_name из FilterDefinition (совпадают с own_requirements
     фронта и cascade_params из DerivationRule).
+
+    Глобальные требования пробрасываются через FilterDefinition.global_key:
+    канонический ключ (exd/ip/temp_min/temp_max) маппится в локальный
+    ``param_name`` фильтра конкретной модели, поэтому здесь нет хардкода
+    exd_id/work_temp_min/... .
     """
     params: dict[str, Any] = {}
 
-    # Глобальные требования сборки → каталожные параметры
     g = component.assembly.global_requirements or {} if component.assembly else {}
-    if g.get('exd'):
-        params['exd_id'] = g['exd']
-    if g.get('temp_min') is not None:
-        params['work_temp_min'] = g['temp_min']
-    if g.get('temp_max') is not None:
-        params['work_temp_max'] = g['temp_max']
+    if g and component.equipment_type:
+        try:
+            model_class = get_product_model_class(component.equipment_type)
+            for fd in get_filter_definitions_for_model(model_class):
+                key = getattr(fd, 'global_key', None)
+                if key and key in g and g[key] is not None:
+                    params[fd.param_name] = g[key]
+        except Exception as exc:
+            # Незарегистрированный тип или отсутствие фильтров — пропускаем
+            # глобальную часть; own/cascade всё равно попадут ниже.
+            logger.warning(
+                "_build_filter_params: global requirements skipped for %s: %s",
+                getattr(component.equipment_type, 'code', '?'), exc,
+            )
 
     params.update(component.own_requirements or {})
     params.update(component.cascade_params or {})

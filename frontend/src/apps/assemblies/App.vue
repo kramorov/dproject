@@ -29,7 +29,7 @@
             <td><span class="badge" :class="a.status">{{ a.status }}</span></td>
             <td>{{ a.revision ?? '—' }}</td>
             <td>{{ a.is_template ? '📦' : '' }}</td>
-            <td><button class="ghost" @click="open(a.id)">Открыть</button></td>
+            <td><button class="ghost" @click="open(a.id)">Открыть</button> <button class="ghost" @click="edit(a.id)">✏️ Редактировать</button></td>
           </tr>
         </tbody>
       </table>
@@ -46,6 +46,7 @@
         <span>требования: {{ current.requirement_version || '—' }}</span>
       </div>
       <div class="toolbar">
+        <button @click="edit(current.id)">✏️ Редактировать</button>
         <button @click="doFork(false)">Fork (состав)</button>
         <button @click="doFork(true)">Fork (новая версия требований)</button>
         <button @click="doFixate">Закрепить (fixate)</button>
@@ -93,8 +94,10 @@
 
 <script setup>
 import { ref, computed, onMounted } from 'vue'
+import { useRouter } from 'vue-router'
 import assembliesApi from './api'
 
+const router = useRouter()
 const items = ref([])
 const current = ref(null)
 const cgs = ref([])
@@ -126,6 +129,10 @@ async function loadCgs() {
 async function open(id) {
   const r = await assembliesApi.get(id)
   current.value = r.data
+}
+
+function edit(id) {
+  router.push(`/selector/complex/${id}`)
 }
 
 function closeDetail() { current.value = null }

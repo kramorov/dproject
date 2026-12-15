@@ -8,7 +8,7 @@
       <span class="node-badge" :class="'badge-' + (node.item_type || 'cg')">{{ node.group_type || node.item_type || 'group' }}</span>
     </div>
     <div v-if="expanded && hasChildren" class="tree-node-children">
-      <TreeNode v-for="child in node.children" :key="(child.item_type || 'cg') + '-' + child.id" :node="child" :depth="depth + 1" />
+      <TreeNode v-for="child in node.children" :key="(child.item_type || 'cg') + '-' + child.id" :node="child" :depth="depth + 1" @dblclick="(n) => $emit('dblclick', n)" />
     </div>
   </div>
 </template>

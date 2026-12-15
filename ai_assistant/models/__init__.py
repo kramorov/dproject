@@ -8,7 +8,7 @@ from .ai_provider import AIProvider
 from .json_schema import JSONSchema
 from .pipeline_skill import PipelineSkill
 from .skill_override import SkillOverride
-from .composition_group import CompositionGroup
+from .composition_group import CompositionGroup, CompositionGroupReference
 from .selection_node import SelectionNode
 
 __all__ = [
@@ -23,5 +23,6 @@ __all__ = [
     "PipelineSkill",
     "SkillOverride",
     "CompositionGroup",
+    "CompositionGroupReference",
     "SelectionNode",
 ]

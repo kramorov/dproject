@@ -21,6 +21,17 @@ from assemblies.models import AssemblyRequirements, ComponentRequirement
 logger = logging.getLogger(__name__)
 
 
+def _reference_group_type_override(from_group, to_group):
+    """Тип группы для ссылки (override), если задан в through-таблице."""
+    from ai_assistant.models import CompositionGroupReference
+    row = CompositionGroupReference.objects.filter(
+        from_group=from_group, to_group=to_group,
+    ).first()
+    if row and row.group_type:
+        return row.group_type
+    return None
+
+
 def expand_composition_group(
     assembly: AssemblyRequirements,
     root_node: Optional[CompositionGroup] = None,
@@ -62,6 +73,7 @@ def expand_composition_group(
             level=1,
             order_counter=[0],
             seen=set(),
+            group_type_override=None,
         )
 
     logger.info(
@@ -82,6 +94,7 @@ def _expand_node(
     level: int,
     order_counter: list[int],
     seen: set[int],
+    group_type_override: Optional[str] = None,
 ) -> None:
     """
     Рекурсивно создаёт ComponentRequirement для одного узла CompositionGroup
@@ -111,6 +124,7 @@ def _expand_node(
             level=level,
             order=order_counter[0],
             status='pending',
+            group_type=group_type_override,
         )
         created.append(cr)
 
@@ -140,6 +154,7 @@ def _expand_node(
                 level=level,
                 order=order_counter[0],
                 status='pending',
+                group_type=group_type_override,
             )
             created.append(virtual_cr)
             children_parent = virtual_cr
@@ -156,11 +171,13 @@ def _expand_node(
             level=level + 1,
             order_counter=order_counter,
             seen=seen,
+            group_type_override=None,
         )
 
     # ── 3. References (ссылки на другие группы) ──
     ref_path_prefix = f"{children_parent.path}/" if children_parent else ""
     for ref_cg in cg_node.references.filter(is_active=True).order_by('sorting_order', 'name'):
+        ref_override = _reference_group_type_override(cg_node, ref_cg)
         _expand_node(
             cg_node=ref_cg,
             assembly=assembly,
@@ -170,4 +187,5 @@ def _expand_node(
             level=level + 1,
             order_counter=order_counter,
             seen=seen,
+            group_type_override=ref_override,
         )

@@ -80,6 +80,12 @@ class ComponentRequirement(models.Model):
 
     # ── Результат подбора ──
     filter_results = models.JSONField(null=True, blank=True)
+    group_type = models.CharField(
+        max_length=16,
+        null=True,
+        blank=True,
+        help_text="Переопределение типа группы (для ссылок CompositionGroup)",
+    )
     selected_sku = models.ForeignKey(
         "sku.SKU",
         on_delete=models.PROTECT,

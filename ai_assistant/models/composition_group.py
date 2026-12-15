@@ -64,6 +64,8 @@ class CompositionGroup(models.Model):
 
     references = models.ManyToManyField(
         "self",
+        through="CompositionGroupReference",
+        through_fields=("from_group", "to_group"),
         blank=True,
         symmetrical=False,
         related_name="referenced_by",
@@ -144,3 +146,49 @@ class CompositionGroup(models.Model):
             ancestors.insert(0, current)
             current = current.parent
         return ancestors
+
+
+class CompositionGroupReference(models.Model):
+    """Ссылка одной CompositionGroup на другую (модуль) + переопределение типа.
+
+    ``group_type=None`` — наследовать тип модуля; иначе — тип при вставке
+    именно в этой ссылке (напр. модуль required сам по себе, но optional
+    внутри pa-kit).
+    """
+
+    from_group = models.ForeignKey(
+        "CompositionGroup",
+        on_delete=models.CASCADE,
+        related_name="reference_out",
+        verbose_name="Группа-источник",
+    )
+    to_group = models.ForeignKey(
+        "CompositionGroup",
+        on_delete=models.CASCADE,
+        related_name="reference_in",
+        verbose_name="Группа-ссылка (модуль)",
+    )
+    group_type = models.CharField(
+        max_length=16,
+        choices=CompositionGroup.GROUP_TYPE_CHOICES,
+        null=True,
+        blank=True,
+        verbose_name="Тип группы при вставке",
+        help_text="None — наследовать тип модуля; иначе переопределяет тип ссылки",
+    )
+    sorting_order = models.IntegerField(default=0, verbose_name="Порядок сортировки")
+
+    class Meta:
+        db_table = "ai_composition_group_reference"
+        verbose_name = "Ссылка CompositionGroup"
+        verbose_name_plural = "Ссылки CompositionGroup"
+        ordering = ["sorting_order", "to_group__sorting_order", "to_group__name"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["from_group", "to_group"],
+                name="uq_compositiongroup_reference",
+            ),
+        ]
+
+    def __str__(self):
+        return f"{self.from_group} → {self.to_group}"

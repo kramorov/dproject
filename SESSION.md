@@ -598,3 +598,51 @@ goods/MBOM/КП) как Chief Engineer. Исправлено 6 дефектов;
 - `manage.py check` чисто; `py_compile` OK; `npm run build` OK.
 - Смоуки: filter-schema 200; derivation-options 200 (directional-valve 14 полей,
   PA 10 полей, нерегистрированный тип — пустые списки без падения).
+
+---
+
+# SESSION — 2026-12-15 (комплексный подбор: редактирование, глобальные требования, CompositionGroupReference)
+
+Канон данных — `db.sqlite3`.
+
+## Сделано
+
+### Редактирование сборок в `/selector/complex`
+- Маршрут `/selector/complex/:assemblyId` → тот же компонент; `loadAssembly()` грузит существующую сборку.
+- Из `/admin/assemblies` кнопка «✏️ Редактировать» (список + деталь).
+- Защита `fixed`: баннер, блокировка мутаций (кнопки/чекбоксы/поля + guard в методах).
+- `watch` на `$route.params.assemblyId`; экран «Сборка не найдена»; сброс состояния при загрузке.
+
+### Глобальные требования
+- Убран мёртвый `pressure`, добавлен **IP** (`GET /api/configurator/ip-options/`, справочник `params.IpOption`).
+- Блок Exd/Климат/IP в одну строку (2.6fr/1.8fr/0.5fr), кнопка Свернуть/Развернуть.
+- Сводка значений текстом (климат = обозначение+диапазон, IP = имя, Exd = описание).
+- `ExdFilter` эмитит `update:description`.
+
+### Унификация имён параметров — Вариант C
+- `FilterDefinition.global_key` (канонический ключ глобального требования).
+- `_build_filter_params` маппит global→local через `global_key`; хардкод exd/temp убран, добавлен ip.
+- `global_key` проставлен в filter_defs (exd/ip/temp_min/temp_max) всех каталогов + pneumatic_fittings legacy.
+- `ip_id` добавлен в `global_only` (не дублируется в per-component форме).
+
+### CompositionGroup: optional/required и ссылки
+- Структура `directional-valve-cable-glands` разобрана: корень переведён в `required`, пустой узел удалён.
+- Добавлена through-модель `CompositionGroupReference` (per-reference `group_type` override); миграции `ai_assistant.0021` + `assemblies.0006` (`ComponentRequirement.group_type`).
+- Expander/serializer/add_reference/админка/фронт (SkillConfigPage «Тип при вставке») поддержаны.
+- `fork`/`snapshot` копируют `group_type`.
+
+### Левая панель «Состав» (редизайн)
+- Узлы в стиле слотовой системы: чекбокс + статус + бейдж обязательности; под узлом артикул (клик → `/sku/:id` в новой вкладке); активный узел подсвечен.
+- Убран дубль чекбокса и лента вкладок компонентов в главной панели.
+
+### Баги
+- **Vue 3: `this.$set` отсутствует** — в `onFieldChange` заменён на прямое присваивание (иначе фильтры компонентов сбрасывались, поиск не работал).
+- Дропдаун «вид оборудования» отфильтрован до валидных точек входа (`selectableEquipmentTypes`).
+
+## Проверено
+- `manage.py check` чисто; `py_compile` OK; `configurator/tests/runtests.py` — 45 OK; `npm run build` OK.
+- Миграции применены; ссылки перенесены (6 строк); override для pa-kit XOR задан.
+
+## Что дальше
+- Вход `/selector/complex` перевести с EquipmentType на выбор CompositionGroup (согласовано, не сделано).
+- N+1 в expander (малозначимо).

@@ -186,6 +186,88 @@ def _apply_derivation_rules(component: ComponentRequirement) -> dict[int, dict]:
     return result
 
 
+def recompute_all_derivations(assembly) -> dict:
+    """
+    Пересчитывает cascade_params по всем выбранным родителям сборки заново.
+
+    Отладочная «перечитывалка» DerivationRule: применяется к текущему состоянию
+    сборки без пересоздания аксессуаров. Если производные параметры компонента
+    изменились — его выбор сбрасывается (нужен переподбор по новым значениям).
+
+    Returns:
+        {'components_total': N, 'changed': M}
+    """
+    components = list(
+        assembly.components.filter(equipment_type__isnull=False)
+        .select_related('equipment_type', 'selected_sku', 'assembly')
+        .order_by('level', 'path')
+    )
+
+    by_parent: dict[int | None, list] = {}
+    for c in components:
+        by_parent.setdefault(c.parent_id, []).append(c)
+
+    fresh: dict[int, dict] = {c.id: {} for c in components}
+    selected_parent_ids = {
+        c.id for c in components if _has_selected_product(c)
+    }
+
+    # Обрабатываем родителей в порядке level (предки раньше потомков). Если у
+    # самого родителя производные параметры изменятся, его выбор будет сброшен,
+    # и каскад от него больше не валиден — пропускаем такой узел.
+    for parent in components:
+        if (
+            parent.id in selected_parent_ids
+            and fresh[parent.id] != (parent.cascade_params or {})
+        ):
+            selected_parent_ids.discard(parent.id)
+        if parent.id not in selected_parent_ids:
+            continue
+
+        source_specs = parent.selected_product_specs or {}
+        product_id = _component_product_id(parent)
+        global_specs = parent.assembly.global_requirements or {} if parent.assembly else {}
+        own_specs = parent.own_requirements or {}
+
+        for child in _iter_descendants_of(parent.id, by_parent):
+            if not child.equipment_type:
+                continue
+            params = resolve_derivation_params(
+                source_type=parent.equipment_type,
+                target_type=child.equipment_type,
+                source_specs=source_specs,
+                product_id=product_id,
+                global_specs=global_specs,
+                own_specs=own_specs,
+            )
+            if params:
+                fresh[child.id].update(params)
+
+    changed = 0
+    for c in components:
+        new_params = fresh.get(c.id) or {}
+        old = c.cascade_params or {}
+        if old == new_params:
+            continue
+
+        c.cascade_params = new_params
+        c.selected_sku = None
+        c.selected_product_specs = None
+        c.filter_results = None
+        if c.included:
+            c.status = 'requirements_filled' if c.own_requirements else 'pending'
+        else:
+            c.status = 'skipped'
+        c.save(update_fields=[
+            'cascade_params', 'selected_sku', 'selected_product_specs',
+            'filter_results', 'status',
+        ])
+        changed += 1
+        resolve_effective_requirements(c)
+
+    return {'components_total': len(components), 'changed': changed}
+
+
 def _iter_descendants(component: ComponentRequirement):
     """Все потомки component (включая слоты и конкретные аксессуары)."""
     nodes = list(component.assembly.components.all())
@@ -510,6 +592,34 @@ def _apply_transform(rule, value, context: dict) -> object:
     if mode == "map" and isinstance(config, dict):
         return config.get(str(value), value)
     return value
+
+
+def _iter_descendants_of(parent_id, by_parent: dict):
+    """Все потомки parent_id по готовой маппе parent_id → children."""
+    stack = list(by_parent.get(parent_id, []))
+    while stack:
+        node = stack.pop()
+        yield node
+        stack.extend(by_parent.get(node.id, []))
+
+
+def _component_product_id(component) -> Optional[int]:
+    """id выбранного продукта компонента (SKU или снапшот)."""
+    product_id = _sku_product_id(component.selected_sku)
+    if product_id is not None:
+        return product_id
+    return (component.selected_product_specs or {}).get('id')
+
+
+def _has_selected_product(component) -> bool:
+    """Выбран ли у компонента продукт (источник для каскада).
+
+    Зеркалит условие ``_apply_derivation_rules``: достаточно выбранного SKU
+    (или id продукта в снапшоте) — даже если source_object_id ещё не резолвится.
+    """
+    if component.selected_sku_id:
+        return True
+    return (component.selected_product_specs or {}).get('id') is not None
 
 
 def _sku_product_id(sku) -> Optional[int]:

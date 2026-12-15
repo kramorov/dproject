@@ -67,13 +67,13 @@
 </template>
 
 <script setup>
-import { ref, computed, onMounted } from 'vue'
+import { ref, computed, onMounted, watch } from 'vue'
 import api from '@/shared/api'
 import { useI18n } from '@/shared/i18n'
 
 const { t } = useI18n()
 
-const emit = defineEmits(['update:modelValue', 'update:exactId'])
+const emit = defineEmits(['update:modelValue', 'update:exactId', 'update:description'])
 
 const SENTINEL_NONE = '_none_'
 const SENTINEL_EMPTY = '_empty_'
@@ -158,6 +158,8 @@ onMounted(async () => {
     console.error('[ExdFilter] Failed to load structure', e)
   }
 })
+
+watch(exdDescription, (v) => emit('update:description', v || ''), { immediate: true })
 
 async function fetchCompatible() {
   if (String(methodId.value) === '0') {

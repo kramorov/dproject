@@ -30,6 +30,7 @@ fd_ip = FilterDefinition(
     label='IP',
     label_i18n={'en': 'IP', 'cn': 'IP'},
     order=4,
+    global_key='ip',
 )
 
 fd_temp_min = FilterDefinition(
@@ -41,6 +42,7 @@ fd_temp_min = FilterDefinition(
     label='Температура от, °С',
     label_i18n={'en': 'Temperature from, °C', 'cn': '最低温度, °C'},
     order=5,
+    global_key='temp_min',
 )
 
 fd_temp_max = FilterDefinition(
@@ -52,6 +54,7 @@ fd_temp_max = FilterDefinition(
     label='Температура до, °С',
     label_i18n={'en': 'Temperature up to, °C', 'cn': '最高温度, °C'},
     order=6,
+    global_key='temp_max',
 )
 
 fd_climate = FilterDefinition(

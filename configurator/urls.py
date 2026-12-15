@@ -7,6 +7,7 @@ from configurator.api.views import (
     AssemblyListView,
     AssemblyDetailView,
     AssemblyExpandView,
+    AssemblyRecomputeDerivationsView,
     AssemblyBomView,
     AssemblyForkView,
     AssemblyFixateView,
@@ -20,6 +21,7 @@ from configurator.api.views import (
     ComponentSelectView,
     FilterSchemaView,
     DerivationOptionsView,
+    IpOptionsView,
 )
 from configurator.api.admin_views import (
     ParameterRuleViewSet,
@@ -38,6 +40,7 @@ urlpatterns = [
     path('assemblies/', AssemblyListView.as_view(), name='configurator_assembly_list'),
     path('assemblies/<int:pk>/', AssemblyDetailView.as_view(), name='configurator_assembly_detail'),
     path('assemblies/<int:pk>/expand/', AssemblyExpandView.as_view(), name='configurator_assembly_expand'),
+    path('assemblies/<int:pk>/recompute-derivations/', AssemblyRecomputeDerivationsView.as_view(), name='configurator_assembly_recompute_derivations'),
     path('assemblies/<int:pk>/bom/', AssemblyBomView.as_view(), name='configurator_assembly_bom'),
     path('assemblies/<int:pk>/fork/', AssemblyForkView.as_view(), name='configurator_assembly_fork'),
     path('assemblies/<int:pk>/fixate/', AssemblyFixateView.as_view(), name='configurator_assembly_fixate'),
@@ -55,6 +58,7 @@ urlpatterns = [
     # Schema
     path('equipment-types/<int:pk>/filter-schema/', FilterSchemaView.as_view(), name='configurator_filter_schema'),
     path('derivation-options/', DerivationOptionsView.as_view(), name='configurator_derivation_options'),
+    path('ip-options/', IpOptionsView.as_view(), name='configurator_ip_options'),
 ]
 
 # ── Admin CRUD ──

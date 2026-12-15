@@ -191,7 +191,7 @@
       <table>
         <thead><tr><th>Code</th><th>Source</th><th>Scope</th><th>Field</th><th>Target</th><th>Param</th><th>Transform</th><th>Config</th><th>Priority</th><th>Active</th><th></th></tr></thead>
         <tbody>
-          <tr v-for="(d, i) in derivationRules" :key="d.id || i">
+          <tr v-for="(d, i) in derivationRules" :key="d.id || i" :class="{ 'row-unsaved': !d.id }">
             <td><input v-model="d.code" class="cell-input" /></td>
             <td><select v-model="d.source_type" @change="onSourceTypeChange(d)"><option :value="null">—</option><option v-for="et in classifierTypes" :key="et.id" :value="et.id">{{ et.code }}</option></select></td>
             <td><select v-model="d.source_scope" @change="onScopeChange(d)"><option v-for="sc in SOURCE_SCOPES" :key="sc.value" :value="sc.value">{{ sc.label }}</option></select></td>
@@ -207,6 +207,7 @@
             <td><input v-model="d.priority" class="cell-input" size="4" /></td>
             <td><input type="checkbox" v-model="d.is_active" /></td>
             <td>
+              <span v-if="!d.id" class="unsaved-badge" title="Правило ещё не сохранено">не сохранено</span>
               <button class="btn-edit" @click="openDerivationRule(d)" title="condition">⚙</button>
               <button class="btn-save-sm" @click="saveDerivationRule(d)">💾</button>
               <button class="btn-del" @click="deleteDerivationRule(d.id)">✕</button>
@@ -547,6 +548,8 @@ h1 { margin-bottom: 20px; font-size: 24px; }
 table { width: 100%; border-collapse: collapse; }
 th, td { padding: 8px 12px; text-align: left; border-bottom: 1px solid #eee; font-size: 13px; }
 th { font-weight: 600; color: #666; background: #fafafa; }
+tr.row-unsaved td { background: #fff8e1; }
+.unsaved-badge { font-size: 11px; color: #b26a00; background: #ffe9c7; border-radius: 8px; padding: 1px 7px; margin-right: 6px; white-space: nowrap; }
 .cell-input { border: 1px solid #ddd; padding: 4px 8px; border-radius: 4px; font-size: 13px; width: 100%; box-sizing: border-box; }
 select { padding: 4px 8px; border-radius: 4px; border: 1px solid #ddd; font-size: 13px; max-width: 200px; }
 .btn-add { background: #1976d2; color: #fff; border: none; padding: 6px 14px; border-radius: 4px; cursor: pointer; font-size: 13px; }

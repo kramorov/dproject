@@ -60,7 +60,8 @@ _COMMON_FILTER_DEFINITIONS = [
             filter_type=FilterType.TEMP_MIN ,
             data_source_type=DataSourceType.FIELD_VALUES ,
             label='Мин. температура (≤)' ,
-            order=7
+            order=7 ,
+            global_key='temp_min'
         ) ,
         FilterDefinition(
             param_name='pressure_min' ,

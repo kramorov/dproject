@@ -448,6 +448,12 @@ class CompositionGroupViewSet(viewsets.ModelViewSet):
         if ref_group.parent_id == group.id:
             return Response({"error": "Group is already a child, cannot also reference"}, status=400)
         group.references.add(ref_group)
+        group_type = request.data.get("group_type")
+        if group_type in (None, 'required', 'optional', 'xor'):
+            link = group.reference_out.filter(to_group=ref_group).first()
+            if link:
+                link.group_type = group_type
+                link.save(update_fields=["group_type"])
         return Response({"ok": True})
 
     @action(detail=True, methods=["post"])

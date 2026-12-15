@@ -1,6 +1,6 @@
 # ai_assistant/admin/admin_composition_group.py
 from django.contrib import admin
-from ..models.composition_group import CompositionGroup
+from ..models.composition_group import CompositionGroup, CompositionGroupReference
 
 
 @admin.register(CompositionGroup)
@@ -24,3 +24,11 @@ class CompositionGroupAdmin(admin.ModelAdmin):
             "fields": ("sorting_order", "is_active"),
         }),
     )
+
+
+@admin.register(CompositionGroupReference)
+class CompositionGroupReferenceAdmin(admin.ModelAdmin):
+    list_display = ("from_group", "to_group", "group_type", "sorting_order")
+    list_editable = ("group_type", "sorting_order")
+    list_filter = ("group_type",)
+    raw_id_fields = ("from_group", "to_group")

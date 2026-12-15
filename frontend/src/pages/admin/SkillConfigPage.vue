@@ -243,6 +243,13 @@
           <select v-model="referenceEdit.newParentId" class="modal-input">
             <option v-for="g in allGroups" :key="g.id" :value="g.id">{{ g.name }} ({{ g.code }})</option>
           </select>
+          <label>Тип при вставке</label>
+          <select v-model="referenceEdit.newGroupType" class="modal-input">
+            <option :value="null">— Наследовать от модуля —</option>
+            <option value="required">Обязательный</option>
+            <option value="optional">Опциональный</option>
+            <option value="xor">XOR — ровно один из</option>
+          </select>
         </div>
         <div class="modal-actions">
           <div></div>
@@ -620,7 +627,7 @@ export default {
     // Reference editing
     async openReferenceEdit(refNode, oldParentId) {
       await this.loadAllGroups()
-      this.referenceEdit = { node: refNode, oldParentId, newParentId: oldParentId }
+      this.referenceEdit = { node: refNode, oldParentId, newParentId: oldParentId, newGroupType: refNode.group_type_override ?? null }
     },
     closeReferenceEdit() {
       this.referenceEdit = null
@@ -631,8 +638,11 @@ export default {
       try {
         if (ref.newParentId !== ref.oldParentId) {
           await api.post(`/ai-assistant/composition-groups/${ref.oldParentId}/remove_reference/`, { reference_id: ref.node.id })
-          await api.post(`/ai-assistant/composition-groups/${ref.newParentId}/add_reference/`, { reference_id: ref.node.id })
         }
+        await api.post(`/ai-assistant/composition-groups/${ref.newParentId}/add_reference/`, {
+          reference_id: ref.node.id,
+          group_type: ref.newGroupType || null,
+        })
         this.closeReferenceEdit()
         await this.loadTree()
       } catch (e) { alert('Ошибка: ' + (e.displayMessage || e.message)) }

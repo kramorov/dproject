@@ -62,6 +62,7 @@ fd_exd = FilterDefinition(
     label='Взрывозащита',
     label_i18n={'en': 'Explosion protection', 'cn': '防爆'},
     order=5,
+    global_key='exd',
 )
 
 fd_ip = FilterDefinition(
@@ -74,6 +75,7 @@ fd_ip = FilterDefinition(
     label='IP',
     label_i18n={'en': 'IP', 'cn': 'IP'},
     order=6,
+    global_key='ip',
 )
 
 # Диаметр кабеля: «от» = gland.clamp_min <= value (ввод обожмёт этот кабель),
@@ -171,6 +173,7 @@ fd_temp_min = FilterDefinition(
     label='Температура от, °С',
     label_i18n={'en': 'Temperature from, °C', 'cn': '最低温度, °C'},
     order=11,
+    global_key='temp_min',
 )
 
 fd_temp_max = FilterDefinition(
@@ -182,6 +185,7 @@ fd_temp_max = FilterDefinition(
     label='Температура до, °С',
     label_i18n={'en': 'Temperature up to, °C', 'cn': '最高温度, °C'},
     order=12,
+    global_key='temp_max',
 )
 
 fd_climate = FilterDefinition(
