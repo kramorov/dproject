@@ -674,10 +674,123 @@ class DerivationOptionsView(APIView):
     def _global_params(self):
         return [
             {'value': 'exd', 'label': 'Взрывозащита'},
+            {'value': 'ip', 'label': 'Степень защиты IP'},
             {'value': 'temp_min', 'label': 'Мин. температура'},
             {'value': 'temp_max', 'label': 'Макс. температура'},
-            {'value': 'pressure', 'label': 'Давление'},
         ]
+
+
+class DerivationValueOptionsView(APIView):
+    """GET /api/configurator/derivation-value-options/?source_type=&source_field=&target_type=&target_param=
+
+    Типизированные варианты значений для map-редактора DerivationRule:
+    - source_options — варианты значения поля-источника (source_product_field);
+    - target_options — варианты значения параметра цели (target_param).
+
+    Каждый вариант — {value, label}; value — строковое представление (JSON-ключ
+    словаря map), label — человекочитаемое имя из справочника.
+    """
+
+    permission_classes = [AllowAny]
+
+    def get(self, request):
+        source_type_id = request.query_params.get('source_type')
+        source_field = request.query_params.get('source_field')
+        target_type_id = request.query_params.get('target_type')
+        target_param = request.query_params.get('target_param')
+        condition_field = request.query_params.get('condition_field')
+
+        payload = {'source_options': [], 'target_options': [], 'condition_options': []}
+        if source_type_id and source_field:
+            payload['source_options'] = self._source_options(source_type_id, source_field)
+        if target_type_id and target_param:
+            payload['target_options'] = self._target_options(target_type_id, target_param)
+        if source_type_id and condition_field:
+            payload['condition_options'] = self._condition_options(source_type_id, condition_field)
+        return Response(payload)
+
+    def _condition_options(self, source_type_id, condition_field):
+        ns, _, field = condition_field.partition('.')
+        if ns == 'global':
+            if field == 'exd':
+                return self._exd_options()
+            if field == 'ip':
+                return self._ip_options()
+            return []
+        if ns == 'product':
+            return self._source_options(source_type_id, field)
+        return []
+
+    def _exd_options(self):
+        from params.exd_models import ExdOption
+        qs = ExdOption.objects.filter(is_active=True)
+        if hasattr(ExdOption, 'sorting_order'):
+            qs = qs.order_by('sorting_order', 'name')
+        return [self._opt(o) for o in qs]
+
+    def _ip_options(self):
+        from params.models import IpOption
+        qs = IpOption.objects.filter(is_active=True)
+        if hasattr(IpOption, 'sorting_order'):
+            qs = qs.order_by('sorting_order', 'name')
+        return [self._opt(o) for o in qs]
+
+    def _source_options(self, source_type_id, source_field):
+        et = EquipmentType.objects.filter(id=source_type_id, is_active=True).first()
+        if not et:
+            return []
+        # Спец-поля резьбы (свойства модели, не FilterDefinition)
+        for extra in _EXTRA_PRODUCT_FIELDS.get(et.code, []):
+            if extra['value'] == source_field:
+                return self._thread_options()
+        from configurator.services.registry import get_product_model_class
+        try:
+            model_class = get_product_model_class(et)
+        except KeyError:
+            return []
+        for fd in get_filter_definitions_for_model(model_class):
+            if getattr(fd, 'model_field', None) == source_field:
+                return self._normalize(fd.get_options(model_class))
+        return []
+
+    def _target_options(self, target_type_id, target_param):
+        et = EquipmentType.objects.filter(id=target_type_id, is_active=True).first()
+        if not et:
+            return []
+        from configurator.services.registry import get_product_model_class
+        try:
+            model_class = get_product_model_class(et)
+        except KeyError:
+            return []
+        for fd in get_filter_definitions_for_model(model_class):
+            if getattr(fd, 'param_name', None) == target_param:
+                return self._normalize(fd.get_options(model_class))
+        return []
+
+    def _thread_options(self):
+        from params.models import ThreadSize
+        qs = ThreadSize.objects.all()
+        if hasattr(ThreadSize, 'is_active'):
+            qs = qs.filter(is_active=True)
+        if hasattr(ThreadSize, 'sorting_order'):
+            qs = qs.order_by('sorting_order', 'name')
+        return [self._opt(o) for o in qs]
+
+    @staticmethod
+    def _normalize(options):
+        out = []
+        for o in options or []:
+            val = o.get('id') if isinstance(o, dict) else getattr(o, 'id', None)
+            name = o.get('name') if isinstance(o, dict) else (getattr(o, 'name', None) or getattr(o, 'code', None))
+            if val is None:
+                continue
+            out.append({'value': str(val), 'label': name or str(val)})
+        return out
+
+    @staticmethod
+    def _opt(o):
+        name = getattr(o, 'name', None) or getattr(o, 'code', None) or str(o.id)
+        return {'value': str(o.id), 'label': name}
 
 
 # ── PA filter schema helper ──

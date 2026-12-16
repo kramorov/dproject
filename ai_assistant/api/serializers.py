@@ -120,6 +120,7 @@ class CompositionGroupSerializer(serializers.ModelSerializer):
             "output_schema", "output_schema_detail",
             "prompt_template", "prompt_template_detail",
             "equipment_types", "equipment_types_detail",
+            "default_global_requirements",
             "children", "created_at", "updated_at",
         ]
 

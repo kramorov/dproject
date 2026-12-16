@@ -187,53 +187,156 @@
 
     <!-- DerivationRule CRUD -->
     <section v-show="activeTab === 'derivation'" class="section">
-      <h2>Derivation Rules <button class="btn-add" @click="addDerivationRule">+ Add</button></h2>
-      <table>
-        <thead><tr><th>Code</th><th>Source</th><th>Scope</th><th>Field</th><th>Target</th><th>Param</th><th>Transform</th><th>Config</th><th>Priority</th><th>Active</th><th></th></tr></thead>
-        <tbody>
-          <tr v-for="(d, i) in derivationRules" :key="d.id || i" :class="{ 'row-unsaved': !d.id }">
-            <td><input v-model="d.code" class="cell-input" /></td>
-            <td><select v-model="d.source_type" @change="onSourceTypeChange(d)"><option :value="null">—</option><option v-for="et in classifierTypes" :key="et.id" :value="et.id">{{ et.code }}</option></select></td>
-            <td><select v-model="d.source_scope" @change="onScopeChange(d)"><option v-for="sc in SOURCE_SCOPES" :key="sc.value" :value="sc.value">{{ sc.label }}</option></select></td>
-            <td><select v-model="d.source_product_field" :disabled="!d.source_type"><option :value="null">—</option><option v-for="f in sourceFieldOptions(d)" :key="f.value" :value="f.value">{{ f.label || f.value }} ({{ f.value }})</option></select></td>
-            <td><select v-model="d.target_type" @change="onTargetTypeChange(d)"><option :value="null">—</option><option v-for="et in classifierTypes" :key="et.id" :value="et.id">{{ et.code }}</option></select></td>
-            <td><select v-model="d.target_param" :disabled="!d.target_type"><option :value="null">—</option><option v-for="p in targetParamOptions(d)" :key="p.value" :value="p.value">{{ p.label || p.value }} ({{ p.value }})</option></select></td>
-            <td><select v-model="d.transform_mode" @change="onTransformModeChange(d)"><option v-for="tm in TRANSFORM_MODES" :key="tm.value" :value="tm.value">{{ tm.label }}</option></select></td>
-            <td>
-              <select v-if="d.transform_mode === 'function'" v-model="d.transform_config_text" class="cell-input"><option :value="null">— function —</option><option v-for="fn in DERIVATION_FUNCTIONS" :key="fn" :value="fn">{{ fn }}</option></select>
-              <input v-else-if="d.transform_mode === 'map'" v-model="d.transform_config_text" class="cell-input" placeholder='{"G1/4":"1/4"}' />
-              <span v-else class="hint">—</span>
-            </td>
-            <td><input v-model="d.priority" class="cell-input" size="4" /></td>
-            <td><input type="checkbox" v-model="d.is_active" /></td>
-            <td>
-              <span v-if="!d.id" class="unsaved-badge" title="Правило ещё не сохранено">не сохранено</span>
-              <button class="btn-edit" @click="openDerivationRule(d)" title="condition">⚙</button>
-              <button class="btn-save-sm" @click="saveDerivationRule(d)">💾</button>
-              <button class="btn-del" @click="deleteDerivationRule(d.id)">✕</button>
-            </td>
-          </tr>
-        </tbody>
-      </table>
-      <p class="hint">Одно правило = одно назначение. Transform: copy (прямое), map (словарь), function (имя). condition — в «⚙».</p>
-    </section>
-
-    <!-- DerivationRule condition editor -->
-    <div v-if="editingDerivation" class="modal-overlay" @click.self="editingDerivation = null">
-      <div class="modal modal-wide">
-        <h3>{{ editingDerivation.code || 'Derivation Rule' }}</h3>
-        <div class="et-form">
-          <div class="et-form-block">
-            <div class="et-form-block-label">condition — грамматика when (null = всегда)</div>
-            <textarea v-model="editingDerivation.condition_text" rows="6" class="prompt-editor" placeholder='{"field": "actuator_variety", "operator": "exact", "value": "SR"}'></textarea>
+      <h2>Derivation Rules</h2>
+      <div class="split-layout">
+        <!-- ЛЕВО: дерево Source → (scope) → Field -->
+        <div class="left-panel dr-left">
+          <div class="dr-legend">
+            <div><b>Продукт</b> — поле выбранного продукта-источника (модели).</div>
+            <div><b>Собственное (own)</b> — собственное требование родительского компонента.</div>
+            <div><b>Глобальное</b> — глобальное требование сборки (exd / IP / температура).</div>
           </div>
-          <div class="modal-actions">
-            <button class="btn-save" @click="closeDerivationRule()">Сохранить</button>
-            <button @click="editingDerivation = null">Cancel</button>
+          <div class="dr-tree">
+            <div v-for="et in drSourceList" :key="et.id" class="dr-source">
+              <div class="dr-source-row"
+                   :class="{ active: drSelection && drSelection.sourceId === et.id }"
+                   @click="toggleDrSource(et.id)">
+                <span class="dr-caret">{{ drExpandedSource === et.id ? '▾' : '▸' }}</span>
+                <span class="label">{{ et.name || et.code }}</span>
+                <span class="code">{{ et.code }} · {{ drSourceCount(et.id) }}</span>
+              </div>
+              <div v-if="drExpandedSource === et.id" class="dr-source-fields">
+                <div v-for="g in drFieldGroups" :key="g.key" class="dr-group">
+                  <div class="dr-group-head" @click="toggleDrGroup(g.key)">
+                    <span class="dr-caret">{{ isGroupExpanded(g.key) ? '▾' : '▸' }}</span>
+                    <span class="dr-group-label">{{ g.label }}</span>
+                  </div>
+                  <div v-if="isGroupExpanded(g.key)" class="dr-group-fields">
+                    <div v-for="o in g.options" :key="g.key + ':' + o.value"
+                         class="dr-field-row"
+                         :class="{ active: drSelection && drSelection.sourceId === et.id && drSelection.scope === g.key && drSelection.field === o.value, 'has-rules': fieldHasRules(et.id, g.key, o.value) }"
+                         @click="selectDrField(g.key, o.value)">
+                      <span class="label">{{ o.label || o.value }}</span>
+                      <code>{{ o.value }}</code>
+                    </div>
+                    <div v-if="!g.options.length" class="empty">—</div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- ПРАВО: редактор правил выбранного (Source, Field) -->
+        <div class="right-panel dr-right">
+          <div v-if="!drSelection || !drSelection.field" class="empty">
+            Выберите Source и Field слева, чтобы увидеть правила.
+          </div>
+          <div v-else>
+            <div class="pane-head">
+              <h3>Правила</h3>
+              <button class="btn-add" @click="addDerivationRuleForSelection">+ Add</button>
+            </div>
+            <p class="hint">
+              {{ sourceName(drSelection.sourceId) }} → {{ drSelection.scope }}.{{ drSelection.field }} → Target
+            </p>
+
+            <div v-if="!drSelectedRules.length" class="empty">Правил нет — нажмите «+ Add».</div>
+
+            <div v-for="(d, i) in drSelectedRules" :key="d.id || i"
+                 class="dr-rule-card" :class="{ 'row-unsaved': !d.id }">
+              <div class="dr-rule-head">
+                <span class="dr-code-badge" title="code">{{ d.code || 'авто' }}</span>
+                <span v-if="!d.id" class="unsaved-badge">не сохранено</span>
+                <label class="dr-inline"><input type="checkbox" v-model="d.is_active" /> Active</label>
+                <span class="spacer"></span>
+                <button class="btn-save-sm" @click="saveDerivationRule(d)">💾</button>
+                <button class="btn-del" @click="deleteDerivationRule(d.id)">✕</button>
+              </div>
+
+              <div class="dr-rule-row">
+                <label>Target</label>
+                <select v-model="d.target_type" @change="onTargetTypeChange(d)">
+                  <option :value="null">—</option>
+                  <option v-for="et in classifierTypes" :key="et.id" :value="et.id">{{ et.name || et.code }}</option>
+                </select>
+                <select v-model="d.target_param" :disabled="!d.target_type" @change="onTargetParamChange(d)">
+                  <option :value="null">—</option>
+                  <option v-for="p in targetParamOptions(d)" :key="p.value" :value="p.value">{{ p.label || p.value }} ({{ p.value }})</option>
+                </select>
+              </div>
+
+              <div class="dr-rule-row">
+                <label>Группа</label>
+                <select v-model="d.composition_group">
+                  <option :value="null">— Все группы —</option>
+                  <option v-for="g in compositionGroups" :key="g.id" :value="g.id">{{ g.name || g.code }}</option>
+                </select>
+                <span class="hint">scope на CompositionGroup (null = во всех)</span>
+              </div>
+
+              <div class="dr-rule-row">
+                <label>Transform</label>
+                <select v-model="d.transform_mode" @change="onTransformModeChange(d)">
+                  <option v-for="tm in TRANSFORM_MODES" :key="tm.value" :value="tm.value">{{ tm.label }}</option>
+                </select>
+                <select v-if="d.transform_mode === 'function'" v-model="d.transform_config" class="cell-input dr-config">
+                  <option :value="null">— function —</option>
+                  <option v-for="fn in DERIVATION_FUNCTIONS" :key="fn" :value="fn">{{ fn }}</option>
+                </select>
+                <div v-else-if="d.transform_mode === 'map'" class="map-pairs">
+                  <div v-for="(pair, pi) in d.transform_map_pairs" :key="pi" class="map-pair-row">
+                    <select v-if="sourceValueOptions.length" v-model="pair.key" class="cell-input">
+                      <option value="">— значение источника —</option>
+                      <option v-for="o in sourceValueOptions" :key="o.value" :value="o.value">{{ o.label }}</option>
+                    </select>
+                    <input v-else v-model="pair.key" class="cell-input" placeholder="значение источника" />
+                    <span>→</span>
+                    <select v-if="d.target_value_options && d.target_value_options.length" v-model="pair.value" class="cell-input">
+                      <option value="">— значение цели —</option>
+                      <option v-for="o in d.target_value_options" :key="o.value" :value="o.value">{{ o.label }}</option>
+                    </select>
+                    <input v-else v-model="pair.value" class="cell-input" placeholder="значение цели" />
+                    <button class="btn-del" @click="d.transform_map_pairs.splice(pi, 1)">✕</button>
+                  </div>
+                  <button class="btn-add-mini" @click="addMapPair(d)">+ пара</button>
+                </div>
+                <template v-else-if="d.transform_mode === 'constant'">
+                  <select v-if="d.target_value_options && d.target_value_options.length" v-model="d.transform_config" class="cell-input dr-config">
+                    <option :value="null">— значение —</option>
+                    <option v-for="o in d.target_value_options" :key="o.value" :value="o.value">{{ o.label }}</option>
+                  </select>
+                  <input v-else v-model="d.transform_config" class="cell-input dr-config" placeholder="значение" />
+                </template>
+                <div v-else-if="d.transform_mode === 'switch'" class="switch-editor">
+                  <div v-for="(branch, bi) in d.transform_config" :key="bi" class="switch-branch">
+                    <ConditionBuilder v-model="branch.condition" :field-groups="drCondFieldGroups" :load-value-options="loadConditionValueOptions" />
+                    <div class="switch-branch-value">
+                      <span class="switch-arrow">→</span>
+                      <select v-if="d.target_value_options && d.target_value_options.length" v-model="branch.value" class="cell-input">
+                        <option :value="null">— значение —</option>
+                        <option v-for="o in d.target_value_options" :key="o.value" :value="o.value">{{ o.label }}</option>
+                      </select>
+                      <input v-else v-model="branch.value" class="cell-input" placeholder="значение" />
+                      <button class="btn-del" @click="d.transform_config.splice(bi, 1)">✕</button>
+                    </div>
+                  </div>
+                  <button class="btn-add-mini" @click="addSwitchBranch(d)">+ ветка</button>
+                </div>
+                <span v-else class="hint">—</span>
+                <label class="dr-inline" title="Приоритет среди правил одной пары source→target; больше = сильнее">Приоритет <input v-model="d.priority" class="cell-input" size="4" /></label>
+              </div>
+
+              <div class="dr-rule-row dr-cond">
+                <label>Condition</label>
+                <ConditionBuilder v-model="d.condition" :field-groups="drCondFieldGroups" :load-value-options="loadConditionValueOptions" />
+              </div>
+            </div>
           </div>
         </div>
       </div>
-    </div>
+      <p class="hint">Одно правило = одно назначение. Source/Field выбираются слева; Target/Transform/Condition — справа.</p>
+    </section>
 
     <!-- Estimated Latency -->
     <section v-show="activeTab === 'skills'" class="section latency-section">
@@ -247,12 +350,13 @@
 </template>
 
 <script setup>
-import { ref, onMounted } from 'vue'
+import { ref, computed, watch, onMounted } from 'vue'
 import api from '@/shared/api'
 import JsonTableViewer from '@/components/JsonTableViewer.vue'
 import VueJsonPretty from 'vue-json-pretty'
 import 'vue-json-pretty/lib/styles.css'
 import EquipmentTypeEditor from '@/components/admin/EquipmentTypeEditor.vue'
+import ConditionBuilder from '@/components/admin/ConditionBuilder.vue'
 
 const activeTab = ref('skills')
 const tabs = [
@@ -274,18 +378,62 @@ const schemaEtId = ref(null); const schemaVariant = ref('ai')
 const generatedSchema = ref(null); const generatedSchemaName = ref('')
 const editingPrompt = ref(null); const editingSchema = ref(null)
 const classifierTypes = ref([]); const fittingPatterns = ref([])
-const parameterRules = ref([]); const parameterBindings = ref([]); const derivationRules = ref([]); const editingDerivation = ref(null)
+const parameterRules = ref([]); const parameterBindings = ref([]); const derivationRules = ref([])
 const derivationFieldOptions = ref({}); const derivationParamOptions = ref({}); const derivationGlobalParams = ref([])
-const SOURCE_SCOPES = [
-  { value: 'product', label: 'Поле продукта-источника' },
-  { value: 'global', label: 'Глобальное требование сборки' },
-  { value: 'own', label: 'Собственное требование родителя' },
-]
+const compositionGroups = ref([])
+const sourceValueOptions = ref([]) // варианты значения поля-источника для map-редактора
+// Выбранный (Source, scope, Field) — для правой панели (показ правил)
+const drSelection = ref(null)
+// Раскрытость дерева слева: какой Source раскрыт + какие группы полей раскрыты
+const drExpandedSource = ref(null)
+const drExpandedGroups = ref({ product: true, own: true, global: true })
+
+const drSourceList = computed(() => {
+  const used = new Set(derivationRules.value.map(d => Number(d.source_type)).filter(Boolean))
+  return classifierTypes.value
+    .filter(et => et.id && (used.has(Number(et.id)) || et.is_active))
+    .slice()
+    .sort((a, b) => String(a.code || a.name || '').localeCompare(String(b.code || b.name || '')))
+})
+function fieldGroupsFor(sourceId) {
+  const c = sourceId ? derivationFieldOptions.value[sourceId] : null
+  return [
+    { key: 'product', label: 'Продукт', options: (c && c.product_fields) || [] },
+    { key: 'own', label: 'Собственное (own)', options: (c && c.own_params) || [] },
+    { key: 'global', label: 'Глобальное', options: derivationGlobalParams.value || [] },
+  ]
+}
+// Дерево слева — поля раскрытого источника
+const drFieldGroups = computed(() => fieldGroupsFor(drExpandedSource.value))
+// Билдер условия справа — поля источника выбранного правила
+const drCondFieldGroups = computed(() => fieldGroupsFor(drSelection.value ? drSelection.value.sourceId : null))
+const drSelectedRules = computed(() => {
+  const sel = drSelection.value
+  if (!sel || !sel.field) return []
+  return derivationRules.value
+    .filter(d =>
+      Number(d.source_type) === Number(sel.sourceId) &&
+      (d.source_scope || 'product') === sel.scope &&
+      d.source_product_field === sel.field
+    )
+    .slice()
+    .sort((a, b) => (Number(b.priority) || 0) - (Number(a.priority) || 0))
+})
+// Для уже существующих map-правил подгружаем типизированные варианты цели.
+watch(drSelectedRules, (rules) => {
+  for (const d of rules) {
+    if (d.transform_mode === 'map' && d.target_type && d.target_param && d.target_value_options === undefined) {
+      loadTargetValueOptions(d)
+    }
+  }
+})
 const DERIVATION_FUNCTIONS = ['lower', 'upper', 'strip', 'none_if_empty', 'thread_to_pipe_diameter']
 const TRANSFORM_MODES = [
   { value: 'copy', label: 'copy (прямое)' },
   { value: 'map', label: 'map (словарь)' },
   { value: 'function', label: 'function (имя)' },
+  { value: 'constant', label: 'constant (константа)' },
+  { value: 'switch', label: 'switch (цепочка условий)' },
 ]
 const MATCH_TYPES = ['exact','directional','hierarchy','compatible','subset','composite']
 const RELAX = ['none','step','percentage','compatible','any']
@@ -311,6 +459,8 @@ onMounted(async () => {
   modelRoles.value = rolesResp; customers.value = customersRaw
   const classifierResp = await safe(api.get('/configurator/admin/equipment-types/'))
   classifierTypes.value = Array.isArray(classifierResp) ? classifierResp : (classifierResp.results || [])
+  const cgResp = await safe(api.get('/ai-assistant/composition-groups/'))
+  compositionGroups.value = Array.isArray(cgResp) ? cgResp : (cgResp.results || [])
   const fittingResp = await safe(api.get('/configurator/admin/fitting-patterns/'))
   fittingPatterns.value = (Array.isArray(fittingResp) ? fittingResp : (fittingResp.results || [])).map(f => ({ ...f, condition_text: JSON.stringify(f.condition || {}) }))
   const prResp = await safe(api.get('/configurator/admin/parameter-rules/'))
@@ -392,28 +542,29 @@ async function saveParameterBinding(b) {
 async function addParameterBinding() { parameterBindings.value.push({ rule: null, equipment_type: null, param_name: '', is_active: true }) }
 async function deleteParameterBinding(id) { if (confirm('Delete?')) { await api.delete(`/configurator/admin/parameter-bindings/${id}/`); parameterBindings.value = parameterBindings.value.filter(x => x.id !== id) } }
 
+function mapToPairs(obj) {
+  if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return []
+  return Object.entries(obj).map(([key, value]) => ({ key, value: String(value) }))
+}
+function pairsToMap(pairs) {
+  const out = {}
+  for (const p of (pairs || [])) {
+    const k = (p.key || '').trim()
+    if (k) out[k] = p.value
+  }
+  return out
+}
 function withDerivationUI(d) {
   const mode = d.transform_mode || 'copy'
-  let config_text = ''
-  if (mode === 'function') config_text = d.transform_config || ''
-  else if (mode === 'map') config_text = d.transform_config ? JSON.stringify(d.transform_config) : ''
   return {
     ...d,
     source_scope: d.source_scope || 'product',
-    condition_text: d.condition ? JSON.stringify(d.condition, null, 2) : '',
+    condition: d.condition || null,
     transform_mode: mode,
-    transform_config_text: config_text,
+    transform_map_pairs: mode === 'map' ? mapToPairs(d.transform_config) : [],
+    transform_config: mode === 'switch' ? (Array.isArray(d.transform_config) ? d.transform_config : []) : d.transform_config,
   }
 }
-function parseJsonText(text, label) {
-  if (!text || !String(text).trim()) return null
-  let v
-  try { v = JSON.parse(text) } catch (e) { alert(`${label}: invalid JSON — ${e.message}`); throw e }
-  if (v === null || (typeof v === 'object' && !Array.isArray(v))) return v
-  alert(`${label}: ожидается JSON-объект (или пусто), получено ${Array.isArray(v) ? 'array' : typeof v}`)
-  throw new Error('shape')
-}
-
 async function loadDerivationFields(typeId) {
   if (!typeId || derivationFieldOptions.value[typeId]) return
   try {
@@ -431,54 +582,64 @@ async function loadDerivationParams(typeId) {
   } catch (e) { /* пусто */ }
 }
 
-function sourceFieldOptions(d) {
-  if (!d || !d.source_type) return []
-  const scope = d.source_scope || 'product'
-  if (scope === 'global') return derivationGlobalParams.value
-  const c = derivationFieldOptions.value[d.source_type]
-  if (!c) return []
-  return scope === 'own' ? c.own_params : c.product_fields
-}
 function targetParamOptions(d) {
   if (!d || !d.target_type) return []
   return derivationParamOptions.value[d.target_type] || []
 }
 
-async function onSourceTypeChange(d) {
-  d.source_product_field = null
-  if (d.source_type) await loadDerivationFields(d.source_type)
-}
-function onScopeChange(d) {
-  d.source_product_field = null
-}
 async function onTargetTypeChange(d) {
   d.target_param = null
+  d.target_value_options = []
   if (d.target_type) await loadDerivationParams(d.target_type)
 }
+function onTargetParamChange(d) {
+  loadTargetValueOptions(d)
+}
 function onTransformModeChange(d) {
-  if (d.transform_mode === 'map') d.transform_config_text = d.transform_config_text || '{}'
-  else if (d.transform_mode === 'function') d.transform_config_text = d.transform_config_text || ''
-  else d.transform_config_text = ''
+  if (d.transform_mode === 'map') {
+    if (!d.transform_config || typeof d.transform_config !== 'object' || Array.isArray(d.transform_config)) d.transform_config = {}
+    d.transform_map_pairs = mapToPairs(d.transform_config)
+    const sel = drSelection.value
+    if (sel && sel.sourceId && sel.field) loadSourceValueOptions(sel.sourceId, sel.field)
+    if (d.target_type && d.target_param) loadTargetValueOptions(d)
+  } else if (d.transform_mode === 'function') {
+    d.transform_config = typeof d.transform_config === 'string' ? d.transform_config : ''
+    d.transform_map_pairs = []
+  } else if (d.transform_mode === 'constant') {
+    d.transform_config = null
+    d.transform_map_pairs = []
+    if (d.target_type && d.target_param) loadTargetValueOptions(d)
+  } else if (d.transform_mode === 'switch') {
+    d.transform_config = Array.isArray(d.transform_config) ? d.transform_config : []
+    d.transform_map_pairs = []
+    if (d.target_type && d.target_param) loadTargetValueOptions(d)
+  } else {
+    d.transform_config = null
+    d.transform_map_pairs = []
+  }
 }
 
 function buildDerivationPayload(d) {
   if (!d.source_type || !d.target_type) { alert('Выберите Source и Target'); return null }
-  let condition = null
-  try { condition = parseJsonText(d.condition_text, 'condition') } catch (e) { return null }
   if (!d.source_product_field) { alert('Выберите Field (источник)'); return null }
   if (!d.target_param) { alert('Выберите Param (цель)'); return null }
 
   const mode = d.transform_mode || 'copy'
   let transform_config = null
   if (mode === 'map') {
-    try { transform_config = parseJsonText(d.transform_config_text, 'transform map') } catch (e) { return null }
+    transform_config = pairsToMap(d.transform_map_pairs)
   } else if (mode === 'function') {
-    transform_config = (d.transform_config_text || '').trim() || null
+    transform_config = (d.transform_config || '').trim() || null
     if (!transform_config) { alert('Укажите имя функции'); return null }
+  } else if (mode === 'constant') {
+    if (d.transform_config === null || d.transform_config === undefined || d.transform_config === '') { alert('Укажите значение константы'); return null }
+    transform_config = d.transform_config
+  } else if (mode === 'switch') {
+    transform_config = (Array.isArray(d.transform_config) ? d.transform_config : []).filter(b => b && (b.condition || b.value))
   }
 
   return {
-    code: d.code,
+    code: d.code || '',
     source_type: d.source_type,
     source_scope: d.source_scope || 'product',
     source_product_field: d.source_product_field,
@@ -488,25 +649,108 @@ function buildDerivationPayload(d) {
     transform_config,
     priority: Number(d.priority) || 0,
     is_active: d.is_active,
-    condition,
+    condition: d.condition || null,
+    composition_group: d.composition_group || null,
   }
-}
-function openDerivationRule(d) { editingDerivation.value = d }
-async function closeDerivationRule() {
-  const saved = await saveDerivationRule(editingDerivation.value)
-  if (saved) editingDerivation.value = null
 }
 async function saveDerivationRule(d) {
   const p = buildDerivationPayload(d)
   if (!p) return false
   if (d.id) await api.patch(`/configurator/admin/derivation-rules/${d.id}/`, p)
-  else { const { data } = await api.post('/configurator/admin/derivation-rules/', p); d.id = data.id }
+  else { const { data } = await api.post('/configurator/admin/derivation-rules/', p); d.id = data.id; if (data.code) d.code = data.code }
   return true
 }
-function addDerivationRule() {
-  derivationRules.value.push(withDerivationUI({ code: `rule-${Date.now()}`, source_type: null, source_scope: 'product', source_product_field: null, target_type: null, target_param: null, transform_mode: 'copy', transform_config: null, priority: 0, is_active: true, condition: null }))
+function drSourceCount(id) {
+  return derivationRules.value.filter(d => Number(d.source_type) === Number(id)).length
 }
-async function deleteDerivationRule(id) { if (confirm('Delete?')) { await api.delete(`/configurator/admin/derivation-rules/${id}/`); derivationRules.value = derivationRules.value.filter(x => x.id !== id) } }
+function fieldHasRules(sourceId, scope, field) {
+  return derivationRules.value.some(d =>
+    Number(d.source_type) === Number(sourceId) &&
+    (d.source_scope || 'product') === scope &&
+    d.source_product_field === field
+  )
+}
+function sourceName(id) {
+  const et = classifierTypes.value.find(x => Number(x.id) === Number(id))
+  return et ? (et.name || et.code) : String(id)
+}
+function toggleDrSource(id) {
+  if (drExpandedSource.value === id) {
+    drExpandedSource.value = null
+    return
+  }
+  drExpandedSource.value = id
+  drExpandedGroups.value = { product: true, own: true, global: true }
+  if (id) loadDerivationFields(id)
+}
+function isGroupExpanded(key) {
+  return !!drExpandedGroups.value[key]
+}
+function toggleDrGroup(key) {
+  const next = { ...drExpandedGroups.value }
+  next[key] = !next[key]
+  drExpandedGroups.value = next
+}
+function selectDrField(scope, field) {
+  const srcId = drExpandedSource.value
+  if (srcId == null) return
+  drSelection.value = { sourceId: srcId, scope, field }
+  loadSourceValueOptions(srcId, field)
+}
+function addDerivationRuleForSelection() {
+  const sel = drSelection.value
+  if (!sel || !sel.field) return
+  derivationRules.value.push(withDerivationUI({
+    code: '',
+    source_type: sel.sourceId,
+    source_scope: sel.scope,
+    source_product_field: sel.field,
+    target_type: null,
+    target_param: null,
+    transform_mode: 'copy',
+    transform_config: null,
+    priority: 0,
+    is_active: true,
+    condition: null,
+    composition_group: null,
+  }))
+}
+function addSwitchBranch(d) {
+  if (!Array.isArray(d.transform_config)) d.transform_config = []
+  d.transform_config.push({ condition: null, value: null })
+}
+function addMapPair(d) {
+  if (!d.transform_map_pairs) d.transform_map_pairs = []
+  d.transform_map_pairs.push({ key: '', value: '' })
+}
+async function loadSourceValueOptions(sourceId, field) {
+  if (!sourceId || !field) { sourceValueOptions.value = []; return }
+  try {
+    const { data } = await api.get('/configurator/derivation-value-options/', { params: { source_type: sourceId, source_field: field } })
+    sourceValueOptions.value = data.source_options || []
+  } catch { sourceValueOptions.value = [] }
+}
+async function loadTargetValueOptions(d) {
+  if (!d.target_type || !d.target_param) { d.target_value_options = []; return }
+  try {
+    const { data } = await api.get('/configurator/derivation-value-options/', { params: { target_type: d.target_type, target_param: d.target_param } })
+    d.target_value_options = data.target_options || []
+  } catch { d.target_value_options = [] }
+}
+async function loadConditionValueOptions(namespacedField) {
+  const sel = drSelection.value
+  const sourceId = sel ? sel.sourceId : null
+  if (!sourceId || !namespacedField) return []
+  try {
+    const { data } = await api.get('/configurator/derivation-value-options/', { params: { source_type: sourceId, condition_field: namespacedField } })
+    return data.condition_options || []
+  } catch { return [] }
+}
+async function deleteDerivationRule(id) {
+  if (!confirm('Delete?')) return
+  if (id) await api.delete(`/configurator/admin/derivation-rules/${id}/`)
+  derivationRules.value = derivationRules.value.filter(x => x.id !== id)
+}
 
 async function generateSchema() {
   if (!schemaEtId.value) return
@@ -620,4 +864,45 @@ select { padding: 4px 8px; border-radius: 4px; border: 1px solid #ddd; font-size
 .map-pairs { display: flex; flex-direction: column; gap: 4px; flex: 1; min-width: 220px; }
 .map-pair-row { display: flex; gap: 6px; align-items: center; }
 .map-pair-row .cell-input { flex: 1; }
+
+/* ── Derivation Rules: Source → Field tree + rule editor ── */
+.dr-left { width: 260px; }
+.dr-legend { border: 1px solid #e5e7eb; border-radius: 6px; padding: 8px 10px; margin-bottom: 10px; background: #fafafa; font-size: 12px; color: #555; display: flex; flex-direction: column; gap: 4px; }
+.dr-legend b { color: #374151; }
+.dr-tree { display: flex; flex-direction: column; gap: 2px; }
+.dr-source-row, .dr-field-row { display: flex; gap: 8px; align-items: center; padding: 6px 8px; cursor: pointer; border-radius: 4px; font-size: 13px; }
+.dr-source-row:hover, .dr-field-row:hover { background: #f0f4ff; }
+.dr-field-row.has-rules { background: #e6f4ea; }
+.dr-field-row.has-rules:hover { background: #d4edda; }
+.dr-source-row.active, .dr-field-row.active { background: #e3edff; font-weight: 600; }
+.dr-source-row .label, .dr-field-row .label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dr-source-row .code, .dr-field-row code { font-size: 11px; color: #888; white-space: nowrap; }
+.dr-caret { width: 12px; color: #999; font-size: 11px; }
+.dr-source-fields { margin-left: 16px; border-left: 1px solid #e5e7eb; padding-left: 8px; }
+.dr-group { margin: 4px 0; }
+.dr-group-head { display: flex; align-items: center; gap: 6px; padding: 3px 8px; cursor: pointer; border-radius: 3px; user-select: none; }
+.dr-group-head:hover { background: #f0f4ff; }
+.dr-group-label { font-size: 11px; text-transform: uppercase; letter-spacing: .03em; color: #9aa0a6; }
+.dr-group-fields { padding-left: 8px; }
+.dr-right { padding-left: 4px; }
+.pane-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; }
+.pane-head h3 { margin: 0; font-size: 15px; }
+.dr-rule-card { border: 1px solid #e5e7eb; border-radius: 8px; padding: 12px; margin-bottom: 12px; background: #fff; }
+.dr-rule-card.row-unsaved { background: #fff8e1; }
+.dr-rule-head { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; }
+.dr-code { width: 200px !important; flex: 0 0 auto !important; }
+.dr-code-badge { font-family: monospace; font-size: 12px; color: #555; background: #f0f0f0; border-radius: 4px; padding: 2px 8px; }
+.btn-add-mini { background: none; border: 1px solid #1976d2; color: #1976d2; padding: 2px 8px; border-radius: 3px; cursor: pointer; font-size: 12px; }
+.switch-editor { display: flex; flex-direction: column; gap: 6px; flex: 1; min-width: 280px; }
+.switch-branch { border: 1px solid #e5e7eb; border-radius: 6px; padding: 8px; background: #fafafa; display: flex; flex-direction: column; gap: 6px; }
+.switch-branch-value { display: flex; gap: 6px; align-items: center; }
+.switch-arrow { color: #888; }
+.dr-inline { display: flex; align-items: center; gap: 4px; font-size: 12px; color: #555; white-space: nowrap; }
+.dr-inline input.cell-input { width: 60px; }
+.spacer { flex: 1; }
+.dr-rule-row { display: flex; gap: 10px; align-items: center; margin-bottom: 8px; flex-wrap: wrap; }
+.dr-rule-row > label { flex: 0 0 70px; font-size: 12px; color: #666; }
+.dr-config { width: 200px; }
+.dr-cond { align-items: flex-start; }
+.dr-cond .condition-builder { flex: 1; min-width: 300px; }
 </style>

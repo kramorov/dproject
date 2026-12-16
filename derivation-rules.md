@@ -254,3 +254,78 @@ DerivationRule
 6. Фронт `PipelineConfigPage`: одна строка = одно правило; `transform` — селектор copy/map/function + config.
 7. Тесты обновлены (`test_map_transform`, `test_assignment_function`, `test_assignments_multi_target` → два правила); отдельный тест на data-миграцию не добавлялся.
 8. Доки: `derivation-rules.md` + `configurator.md`.
+
+---
+
+## 12. Source/Field для global/own-правил (2026-12-16)
+
+Правило вида «если global.exd → материал трубки фитинга = нерж» вскрывает
+перегрузку двух полей (обсуждение 2026-12-16; согласовано «оставить как есть»,
+код не менялся):
+
+- `source_type` (Source) в global/own-скопе — НЕ источник значения, а фильтр
+  «при каком родителе срабатывает» (`resolve_derivation_params` фильтрует по
+  parent_type). Значение читается из `global_requirements`/`own_requirements`.
+- `source_product_field` (Field) в global/own-скопе — ключ словаря (exd/ip/temp…),
+  а не «путь к полю модели» (как в product-скопе).
+
+Следствие: global-правило, не зависящее от продукта, приходится «прибивать» к
+какому-то `source_type` и дублировать на каждый тип-родитель.
+
+Кандидат на исправление (НЕ сейчас):
+- `source_type` → nullable (`null` = «для любого родителя»);
+- `source_product_field` → честные селекторы по скопу (global_params/own_params
+  уже отдаёт `DerivationOptionsView`);
+- индивидуальные глобальные фильтры + дефолты на уровне `CompositionGroup` —
+  отдельный открытый вопрос (п.1/п.2 обсуждения 2026-12-16).
+
+---
+
+## 13. Групповые глобальные требования + scope на CompositionGroup (2026-12-16)
+
+Разбор противоречия «DerivationRule оперирует equipment_type, а состав — из
+CompositionGroup»: для **значений** это не конфликт (правило тип→тип — свойство
+модели-источника, срабатывает только когда структура создала target). Реальный
+пробел — **групповой контекст**. Решение по слоям:
+
+- **№1 (сделано)**: `CompositionGroup.default_global_requirements` (JSON, ключи
+  exd/ip/temp_min/temp_max). Миграция ai_assistant `0022`. Седится в
+  `AssemblyRequirements.global_requirements` при `expand_composition_group`
+  (setdefault — существующие не перетираются, `expander._seed_global_requirements`).
+  UI: Django-admin fieldsets + SkillConfigPage (модалка группы → JSON-поле).
+  Сериализатор `CompositionGroupSerializer` отдаёт поле.
+- **№2 (сделано)**: `DerivationRule.composition_group` (FK nullable, SET_NULL,
+  null = все группы). Миграция configurator `0021`. Каскад
+  (`resolve_derivation_params(..., composition_group_id=...)`) фильтрует правила:
+  group_id задан → null ИЛИ == группе ИЛИ её предкам (`get_ancestors()`); не задан
+  (ai_assistant TreeProcessor) → только null. Вызовы из
+  `cascade_after_select`/`recompute_all_derivations` передают
+  `assembly.composition_group_id`. Админка (fieldset «Скоуп») +
+  UI PipelineConfigPage (селектор «Группа» в карточке правила, null = во всех).
+
+---
+
+## 14. Трансформации и визуальный редактор правил (2026-12-16)
+
+Итог большой доработки UI/механики DerivationRule:
+
+- **transform_mode** расширен до 5: `copy | map | function | constant | switch`.
+  - `constant` — фиксированное значение (`transform_config`), источник не нужен
+    (для дефолтов: каскад кладёт значение в `cascade_params` — ниже `own`/`global`).
+  - `switch` — цепочка условий `[{"condition": <when|null>, "value": ...}]`,
+    первая сработавшая ветка; пустой `condition` = else (`cascade._apply_switch`).
+- **code** автогенерится в `save()` (`source->target:param` + суффикс при коллизии),
+  `blank=True`, read-only в UI (бейдж) и админке (`readonly_fields`).
+- **Типизированные значения**: `GET /configurator/derivation-value-options/`
+  отдаёт `source_options` (поле-источник, резьба → ThreadSize),
+  `target_options` (параметр цели), `condition_options` (exd → ExdOption,
+  ip → IpOption, product.X → FilterDefinition.get_options).
+- **Визуальный редактор условия** (`ConditionBuilder.vue`): раздельные селекторы
+  неймспейса (Глобальное/Собственное/Продукт) + поля + оператора + типизированное
+  значение (fallback — текст/число/список); сложные all/any — read-only JSON.
+- **UI вкладки Derivation Rules** (`PipelineConfigPage.vue`): дерево Source →
+  (scope) → Field (зелёная подсветка полей с правилами, сворачивание), справа
+  редактор правила (Target по названию, Transform визуально: map/constant/switch,
+  «Группа»-scope, Приоритет — сортировка по убыванию). Легенда значений scope.
+- **Легаси-чистка**: удалены 9 мёртвых правил (electric-actuator/ea-posi/pa-posi),
+  остались 5 thread-правил dv→fitting/cable-gland.

@@ -64,6 +64,9 @@ def expand_composition_group(
         # Удаляем существующие компоненты, если переразворачиваем
         assembly.components.all().delete()
 
+        # Седим дефолты глобальных требований группы (не перетираем заданные)
+        _seed_global_requirements(assembly, entry)
+
         _expand_node(
             cg_node=entry,
             assembly=assembly,
@@ -83,6 +86,25 @@ def expand_composition_group(
         assembly.id,
     )
     return created
+
+
+def _seed_global_requirements(assembly: AssemblyRequirements, group: CompositionGroup) -> None:
+    """Седит дефолты глобальных требований группы в сборку (setdefault).
+
+    Существующие ключи не перетираются — дефолты группы работают как fallback.
+    """
+    defaults = getattr(group, "default_global_requirements", None) or {}
+    if not defaults:
+        return
+    current = dict(assembly.global_requirements or {})
+    changed = False
+    for key, value in defaults.items():
+        if key not in current:
+            current[key] = value
+            changed = True
+    if changed:
+        assembly.global_requirements = current
+        assembly.save(update_fields=["global_requirements"])
 
 
 def _expand_node(

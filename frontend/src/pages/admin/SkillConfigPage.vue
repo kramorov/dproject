@@ -135,6 +135,9 @@
             <option :value="null">— Без промпта —</option>
             <option v-for="p in prompts" :key="p.id" :value="p.id">{{ p.code || p.name }} v{{ p.version }}</option>
           </select>
+          <label>Глобальные требования по умолчанию (JSON)</label>
+          <textarea v-model="editingNode.default_global_requirements_text" class="modal-textarea" rows="4" placeholder='{"exd": 1, "ip": 2, "temp_min": -40, "temp_max": 60}'></textarea>
+          <div style="color:#888;font-size:12px">Канонические ключи: exd, ip, temp_min, temp_max. Сидятся в сборку при разворачивании группы (существующие значения не перетираются).</div>
         </div>
         <div class="modal-actions">
           <button v-if="editingNode.id" class="btn-del-lg" @click="deleteEdit">🗑️ Удалить</button>
@@ -378,6 +381,7 @@ export default {
         description: '',
         group_type: 'required',
         sorting_order: 0,
+        default_global_requirements_text: '',
       }
     },
     addChildGroup(parentId) {
@@ -388,6 +392,7 @@ export default {
         description: '',
         group_type: 'required',
         sorting_order: 0,
+        default_global_requirements_text: '',
       }
     },
     async addEquipmentTypeToGroup(groupId, etId) {
@@ -475,7 +480,9 @@ export default {
     async openEditModal(node) {
       if (node.item_type === 'equipment_type') { await this.openETEdit(node); return }
       await this.loadAllGroups()
-      this.editingNode = { ...node }
+      const full = this.allGroups.find(g => g.id === node.id) || {}
+      this.editingNode = { ...node, ...full }
+      this.editingNode.default_global_requirements_text = this.toJsonText(full.default_global_requirements)
       this.editingNode.parent_id = this.findParentId(node.id)
       this.creatingParentId = null
     },
@@ -487,6 +494,15 @@ export default {
     async saveEdit() {
       if (!this.editingNode) return
       const n = this.editingNode
+      let default_global_requirements = {}
+      try {
+        default_global_requirements = n.default_global_requirements_text
+          ? JSON.parse(n.default_global_requirements_text)
+          : {}
+      } catch (e) {
+        alert('Invalid JSON в «Глобальные требования»: ' + e.message)
+        return
+      }
       try {
         if (n.id) {
           await api.patch(`/ai-assistant/composition-groups/${n.id}/`, {
@@ -495,12 +511,14 @@ export default {
             parent: n.parent_id ?? null,
             output_schema: n.output_schema ?? null,
             prompt_template: n.prompt_template ?? null,
+            default_global_requirements,
           })
         } else {
           await api.post('/ai-assistant/composition-groups/', {
             name: n.name, code: n.code, description: n.description,
             group_type: n.group_type, sorting_order: n.sorting_order,
             parent: this.creatingParentId,
+            default_global_requirements,
           })
         }
         this.closeModal()
@@ -524,6 +542,10 @@ export default {
     formatDate(s) {
       if (!s) return '—'
       return new Date(s).toLocaleDateString('ru-RU')
+    },
+    toJsonText(obj) {
+      if (!obj || (typeof obj === 'object' && !Array.isArray(obj) && !Object.keys(obj).length)) return ''
+      return JSON.stringify(obj, null, 2)
     },
 
     // EquipmentType editing

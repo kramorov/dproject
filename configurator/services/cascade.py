@@ -22,6 +22,7 @@ import logging
 from typing import Optional
 
 from django.db import models
+from django.db.models import Q
 
 from assemblies.models import ComponentRequirement
 from configurator.models import (
@@ -44,6 +45,7 @@ def resolve_derivation_params(
     product_id: Optional[int] = None,
     global_specs: Optional[dict] = None,
     own_specs: Optional[dict] = None,
+    composition_group_id: Optional[int] = None,
 ) -> dict:
     """
     Вычисляет cascade_params для пары типов (source_type → target_type).
@@ -60,6 +62,9 @@ def resolve_derivation_params(
             не найдено в source_specs (только scope=product).
         global_specs: глобальные требования сборки (scope=global).
         own_specs: собственные требования компонента (scope=own).
+        composition_group_id: id CompositionGroup сборки. Когда задан —
+            применяются правила с composition_group=null ИЛИ равным этой группе;
+            когда None — только правила без группового скоупа (composition_group=null).
 
     Returns:
         {target_param: value} — значения, проброшенные из источника. Пустой dict,
@@ -69,7 +74,22 @@ def resolve_derivation_params(
         source_type=source_type,
         target_type=target_type,
         is_active=True,
-    ).order_by("priority")
+    )
+    if composition_group_id is not None:
+        group_ids = [composition_group_id]
+        try:
+            from ai_assistant.models import CompositionGroup
+            group = CompositionGroup.objects.filter(id=composition_group_id).first()
+            if group is not None:
+                group_ids.extend(a.id for a in group.get_ancestors())
+        except Exception:
+            pass
+        rules = rules.filter(
+            Q(composition_group__isnull=True) | Q(composition_group_id__in=group_ids)
+        )
+    else:
+        rules = rules.filter(composition_group__isnull=True)
+    rules = rules.order_by("priority")
 
     source_specs = source_specs or {}
     global_specs = global_specs or {}
@@ -89,6 +109,18 @@ def resolve_derivation_params(
         if rule.condition and not evaluate_condition(rule.condition, context):
             continue
         if not rule.target_param:
+            continue
+
+        # Константа: источник не нужен — прямо фиксированное значение.
+        if rule.transform_mode == "constant":
+            params[rule.target_param] = rule.transform_config
+            continue
+
+        # Цепочка условий: первая сработавшая ветка отдаёт значение.
+        if rule.transform_mode == "switch":
+            val = _apply_switch(rule.transform_config, context)
+            if val is not None:
+                params[rule.target_param] = val
             continue
 
         source_dict = _scope_dict(
@@ -171,6 +203,7 @@ def _apply_derivation_rules(component: ComponentRequirement) -> dict[int, dict]:
             product_id=product_id,
             global_specs=global_specs,
             own_specs=own_specs,
+            composition_group_id=assembly.composition_group_id if assembly else None,
         )
         if not params:
             continue
@@ -239,6 +272,7 @@ def recompute_all_derivations(assembly) -> dict:
                 product_id=product_id,
                 global_specs=global_specs,
                 own_specs=own_specs,
+                composition_group_id=parent.assembly.composition_group_id if parent.assembly else None,
             )
             if params:
                 fresh[child.id].update(params)
@@ -592,6 +626,22 @@ def _apply_transform(rule, value, context: dict) -> object:
     if mode == "map" and isinstance(config, dict):
         return config.get(str(value), value)
     return value
+
+
+def _apply_switch(config, context: dict) -> Optional[object]:
+    """Цепочка условий: первая сработавшая ветка отдаёт value; иначе None.
+
+    Ветка — {"condition": <when-грамматика|null>, "value": <значение>}.
+    condition=null/пусто — ветка срабатывает всегда (аналог else).
+    """
+    for branch in (config or []):
+        if not isinstance(branch, dict):
+            continue
+        cond = branch.get("condition")
+        if cond and not evaluate_condition(cond, context):
+            continue
+        return branch.get("value")
+    return None
 
 
 def _iter_descendants_of(parent_id, by_parent: dict):

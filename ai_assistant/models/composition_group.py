@@ -89,6 +89,17 @@ class CompositionGroup(models.Model):
         help_text=_("required / optional / xor"),
     )
 
+    default_global_requirements = models.JSONField(
+        default=dict,
+        blank=True,
+        verbose_name=_("Глобальные требования по умолчанию"),
+        help_text=_(
+            "Дефолты глобальных требований сборки (канонические ключи exd/ip/"
+            "temp_min/temp_max). Сидятся в AssemblyRequirements.global_requirements "
+            "при разворачивании группы (существующие значения не перетираются)."
+        ),
+    )
+
 
     output_schema = models.ForeignKey(
         "JSONSchema", on_delete=models.SET_NULL, null=True, blank=True,

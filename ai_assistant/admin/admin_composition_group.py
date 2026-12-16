@@ -20,6 +20,10 @@ class CompositionGroupAdmin(admin.ModelAdmin):
         ("Иерархия", {
             "fields": ("parent", "group_type", "equipment_types"),
         }),
+        ("Глобальные требования", {
+            "fields": ("default_global_requirements",),
+            "description": "Дефолты exd/ip/temp_min/temp_max — сидятся в сборку при разворачивании группы.",
+        }),
         ("Дополнительно", {
             "fields": ("sorting_order", "is_active"),
         }),

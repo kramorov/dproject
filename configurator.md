@@ -115,8 +115,9 @@ DerivationRule  (плоская форма: одно правило = одно �
 ├── source_product_field: str              # путь к полю модели (строгий выбор)
 ├── target_type → EquipmentType
 ├── target_param: str                      # имя параметра каталога (строгий выбор)
-├── transform_mode: copy | map | function  # enum
-├── transform_config: JSON | null          # map:{...} | function:"имя"
+├── transform_mode: copy | map | function | constant | switch  # enum
+├── transform_config: JSON | null          # map:{...} | function:"имя" | constant:значение | switch:[{condition,value}]
+├── composition_group: FK (null = все группы)  # scope правила (+ предки)
 ├── condition: JSON | null                 # грамматика when (exact/gte/... + all/any)
 ├── priority: int
 └── is_active: bool

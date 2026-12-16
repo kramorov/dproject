@@ -646,3 +646,56 @@ goods/MBOM/КП) как Chief Engineer. Исправлено 6 дефектов;
 ## Что дальше
 - Вход `/selector/complex` перевести с EquipmentType на выбор CompositionGroup (согласовано, не сделано).
 - N+1 в expander (малозначимо).
+
+---
+
+# SESSION — 2026-12-16 (Derivation Rules: визуальный редактор + трансформации + scope)
+
+Канон данных — `db.sqlite3`. Живой документ — `derivation-rules.md` (§12–14),
+концепция — `configurator.md`. Фронт правил — `/admin/pipeline-config` → «Derivation Rules».
+
+## Сделано
+
+- **Легаси-чистка**: удалены 9 мёртвых правил (electric-actuator/ea-posi/pa-posi),
+  остались 5 thread-правил dv→fitting/cable-gland (ids 23–27).
+- **transform_mode → 5 режимов** (миграции 0022–0024): `copy | map | function |
+  constant | switch`.
+  - `constant` — фиксированное значение (для дефолтов, в т.ч. «Тип кабеля» КВ).
+  - `switch` — цепочка условий `[{condition, value}]`, первая сработавшая ветка,
+    пустой condition = else (`cascade._apply_switch`).
+- **scope на CompositionGroup**: `DerivationRule.composition_group` (nullable FK),
+  каскад матчит группу И предков (`get_ancestors()`); миграция configurator `0021`.
+- **Групповые глобальные требования**: `CompositionGroup.default_global_requirements`
+  (JSON, exd/ip/temp_min/temp_max), сидится в сборку при expand (setdefault);
+  миграция ai_assistant `0022`; UI в SkillConfigPage + админка.
+- **Типизированные значения**: `GET /configurator/derivation-value-options/`
+  (`source_options`/`target_options`/`condition_options`; резьба→ThreadSize,
+  exd→ExdOption, ip→IpOption).
+- **Визуальный редактор правила**: дерево Source→scope→Field (зелёная подсветка,
+  сворачивание), справа Target (по названию), Transform (map — пары, constant —
+  селектор, switch — ветки), Group-scope, Приоритет (сортировка по убыванию).
+- **ConditionBuilder.vue**: неймспейс (Глобальное/Собственное/Продукт) + поле +
+  оператор + типизированное значение (fallback текст); all/any — read-only JSON.
+- **code** правила — автоген в `save()` (`source->target:param`), read-only.
+
+## Проверено
+
+- `manage.py check` — no issues; `py_compile` OK; `npm run build` OK.
+- Миграции: ai_assistant 0022; configurator 0021–0024; применены.
+
+## Незакоммичено (накопленное)
+
+- configurator: models/derivation_rule.py, services/cascade.py, services/expander.py,
+  api/views.py, api/serializers.py, urls.py, admin.py, migrations/0021–0024.
+- ai_assistant: models/composition_group.py, api/serializers.py,
+  admin/admin_composition_group.py, migrations/0022.
+- frontend: PipelineConfigPage.vue, SkillConfigPage.vue, ConditionBuilder.vue (новый).
+- docs: derivation-rules.md, configurator.md, SESSION.md. db.sqlite3.
+
+## Что дальше (по приоритету)
+
+1. Смоук на живой сборке: switch-правило «exd ≠ общепром → значение» (проверить,
+   что exd в контексте — id).
+2. Смоук constant-дефолта «Тип кабеля» для КВ.
+3. Отложенное: `FilterDefinition.default_value` (не подключён) — альтернатива
+   констант-правилам; вход `/selector/complex` на выбор CompositionGroup.

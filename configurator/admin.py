@@ -81,7 +81,8 @@ class DerivationRuleAdmin(admin.ModelAdmin):
     list_filter = ("is_active", "source_scope", "transform_mode")
     search_fields = ("code", "source_type__code", "target_type__code")
     list_editable = ("is_active",)
-    autocomplete_fields = ("source_type", "target_type")
+    readonly_fields = ("code",)
+    autocomplete_fields = ("source_type", "target_type", "composition_group")
     fieldsets = (
         (None, {
             "fields": ("code",),
@@ -98,6 +99,10 @@ class DerivationRuleAdmin(admin.ModelAdmin):
                 "copy — прямое значение; map — словарь замены (transform_config={...}); "
                 "function — именованная функция (transform_config='имя')."
             ),
+        }),
+        ("Скоуп", {
+            "fields": ("composition_group",),
+            "description": "null — правило действует во всех группах; иначе — только в указанной CompositionGroup.",
         }),
         ("Опции", {
             "fields": ("condition", "priority", "is_active"),

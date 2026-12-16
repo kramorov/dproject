@@ -21,6 +21,7 @@ from configurator.api.views import (
     ComponentSelectView,
     FilterSchemaView,
     DerivationOptionsView,
+    DerivationValueOptionsView,
     IpOptionsView,
 )
 from configurator.api.admin_views import (
@@ -58,6 +59,7 @@ urlpatterns = [
     # Schema
     path('equipment-types/<int:pk>/filter-schema/', FilterSchemaView.as_view(), name='configurator_filter_schema'),
     path('derivation-options/', DerivationOptionsView.as_view(), name='configurator_derivation_options'),
+    path('derivation-value-options/', DerivationValueOptionsView.as_view(), name='configurator_derivation_value_options'),
     path('ip-options/', IpOptionsView.as_view(), name='configurator_ip_options'),
 ]
 
