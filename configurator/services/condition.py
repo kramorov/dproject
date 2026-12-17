@@ -38,6 +38,10 @@ OPERATORS = {
 # Логические ключи композиции.
 _LOGIC_KEYS = ("all", "any")
 
+# Sentinel'ы «пусто» для списковых глобальных требований (напр. exd):
+# значение `_none_`/`_empty_` означает «не задано / нет совместимых».
+_SENTINELS = ("_none_", "_empty_")
+
 
 def evaluate_condition(condition: Optional[dict], context: dict) -> bool:
     """Выполнено ли условие для текущего контекста.
@@ -76,18 +80,25 @@ def evaluate_condition(condition: Optional[dict], context: dict) -> bool:
 
 
 def compare(operator: str, actual: Any, expected: Any) -> bool:
-    """Сравнить значение с ожидаемым по оператору грамматики when."""
+    """Сравнить значение с ожидаемым по оператору грамматики when.
+
+    Списочные значения ``actual`` (напр. ``global.exd = [2, 4, 16]``)
+    сравниваются поэлементно (совпадение любого элемента), а sentinel'ы
+    ``_none_``/``_empty_`` (скалярно или списком) считаются «пусто».
+    """
     op = operator or "exact"
 
     if op == "is_set":
-        return actual not in (None, "", [], {})
+        return not _is_blank(actual)
 
     if op == "not_exact":
-        return _coerce(actual) != _coerce(expected)
+        return not _eq(actual, expected)
 
     if op == "icontains":
         if expected is None:
             return False
+        if isinstance(actual, (list, tuple)):
+            return any(str(expected) in str(v) for v in actual)
         return str(expected) in str(actual or "")
 
     if op == "gte":
@@ -101,15 +112,47 @@ def compare(operator: str, actual: Any, expected: Any) -> bool:
     if op == "in":
         if expected is None:
             return False
-        return _coerce(actual) in _as_list(expected)
+        return _contains(actual, expected)
 
     if op == "not_in":
         if expected is None:
             return True
-        return _coerce(actual) not in _as_list(expected)
+        return not _contains(actual, expected)
 
     # exact (default)
+    return _eq(actual, expected)
+
+
+def _is_blank(value: Any) -> bool:
+    """Пусто ли значение: None/''/[]/{} либо sentinel'ы exd (_none_/_empty_).
+
+    Sentinel'ы допустимы и скалярно (как фильтр-параметр ``exd_id``), и
+    списком (как ``global_requirements.exd`` из ExdFilter).
+    """
+    if value is None:
+        return True
+    if isinstance(value, (list, tuple)):
+        return all(_is_blank(v) for v in value)
+    if isinstance(value, dict):
+        return len(value) == 0
+    if isinstance(value, str):
+        return value == "" or value in _SENTINELS
+    return False
+
+
+def _eq(actual: Any, expected: Any) -> bool:
+    """Сравнение на равенство с поэлементной поддержкой списков actual."""
+    if isinstance(actual, (list, tuple)):
+        return any(_coerce(v) == _coerce(expected) for v in actual)
     return _coerce(actual) == _coerce(expected)
+
+
+def _contains(actual: Any, expected: Any) -> bool:
+    """Проверка ``actual in expected`` с поэлементной поддержкой списков actual."""
+    expected_list = _as_list(expected)
+    if isinstance(actual, (list, tuple)):
+        return any(_coerce(v) in expected_list for v in actual)
+    return _coerce(actual) in expected_list
 
 
 def _coerce(value: Any) -> Any:

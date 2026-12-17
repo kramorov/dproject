@@ -220,25 +220,60 @@
               <div v-if="filterResults.relaxation_detail && !filterResults.relaxed" class="hint">
                 {{ filterResults.relaxation_detail }}
               </div>
-              <div v-if="filterResults.candidates && filterResults.candidates.length" class="candidates">
-                <div v-for="c in filterResults.candidates" :key="c.id"
-                     class="candidate-card"
-                     :class="{ selected: isCandidateSelected(c) }">
-                  <div>
-                    <strong>{{ c.name || c.code }}</strong>
-                    <code>{{ c.code }}</code>
-                    <div v-if="c.score != null" class="candidate-meta">
-                      ⭐ Score: {{ Number(c.score).toFixed(1) }}
-                      <span v-if="c.spring_margin != null">| 📊 Запас: {{ Number(c.spring_margin).toFixed(0) }} Нм</span>
+
+              <div class="result-group">
+                <h4 class="result-group-title">
+                  Точное соответствие
+                  <span class="count-badge">{{ exactCandidates.length }}</span>
+                </h4>
+                <div v-if="exactCandidates.length" class="candidates">
+                  <div v-for="c in exactCandidates" :key="c.id"
+                       class="candidate-card"
+                       :class="{ selected: isCandidateSelected(c) }">
+                    <div>
+                      <strong>{{ c.name || c.code }}</strong>
+                      <code>{{ c.code }}</code>
+                      <div v-if="c.score != null" class="candidate-meta">
+                        ⭐ Score: {{ Number(c.score).toFixed(1) }}
+                        <span v-if="c.spring_margin != null">| 📊 Запас: {{ Number(c.spring_margin).toFixed(0) }} Нм</span>
+                      </div>
                     </div>
+                    <button class="btn-select" @click="selectProduct(c.id)"
+                            :disabled="selecting === c.id || isFixed">
+                      {{ isCandidateSelected(c) ? '✓ Выбран' : 'Выбрать' }}
+                    </button>
                   </div>
-                  <button class="btn-select" @click="selectProduct(c.id)"
-                          :disabled="selecting === c.id || isFixed">
-                    {{ isCandidateSelected(c) ? '✓ Выбран' : 'Выбрать' }}
-                  </button>
+                </div>
+                <p v-else class="hint">Нет точных соответствий</p>
+              </div>
+
+              <div v-if="compatibleCandidates.length" class="result-group">
+                <button type="button" class="accordion-header" @click="toggleCompat">
+                  <span class="accordion-arrow">{{ compatExpanded ? '▾' : '▸' }}</span>
+                  Совместимые
+                  <span class="count-badge">{{ compatibleCandidates.length }}</span>
+                </button>
+                <div v-if="compatExpanded" class="candidates">
+                  <div v-for="c in compatibleCandidates" :key="c.id"
+                       class="candidate-card"
+                       :class="{ selected: isCandidateSelected(c) }">
+                    <div>
+                      <strong>{{ c.name || c.code }}</strong>
+                      <code>{{ c.code }}</code>
+                      <div v-if="c.score != null" class="candidate-meta">
+                        ⭐ Score: {{ Number(c.score).toFixed(1) }}
+                        <span v-if="c.spring_margin != null">| 📊 Запас: {{ Number(c.spring_margin).toFixed(0) }} Нм</span>
+                      </div>
+                    </div>
+                    <button class="btn-select" @click="selectProduct(c.id)"
+                            :disabled="selecting === c.id || isFixed">
+                      {{ isCandidateSelected(c) ? '✓ Выбран' : 'Выбрать' }}
+                    </button>
+                  </div>
                 </div>
               </div>
-              <p v-else class="hint">Нет подходящих вариантов</p>
+
+              <p v-if="!exactCandidates.length && !compatibleCandidates.length" class="hint">Нет подходящих вариантов</p>
             </div>
           </div>
         </section>
@@ -300,6 +335,7 @@ export default {
       cascadeReqs: {},
       filterSchema: null,
       filterResults: null,
+      compatExpanded: false,
       loadingSchema: false,
       creating: false,
       filtering: false,
@@ -332,6 +368,12 @@ export default {
     },
     selectableEquipmentTypes() {
       return this.equipmentTypes.filter(et => this.entryTypeIds.has(et.id))
+    },
+    exactCandidates() {
+      return (this.filterResults && this.filterResults.candidates) || []
+    },
+    compatibleCandidates() {
+      return (this.filterResults && this.filterResults.compatible_candidates) || []
     },
     globalSummary() {
       const g = this.globalReqs || {}
@@ -694,6 +736,7 @@ export default {
       this.ownReqs = { ...(node.own_requirements || {}) }
       this.cascadeReqs = { ...(node.cascade_params || {}) }
       this.filterResults = node.filter_results || null
+      this._syncCompatExpanded()
       this.filterSchema = null
       if (node.equipment_type && node.status !== 'skipped' && !this.isSlot(node)) {
         this._loadFilterSchema(node.equipment_type)
@@ -814,9 +857,20 @@ export default {
       try {
         const { data } = await api.post(`/configurator/components/${this.selectedComponentId}/filter/`)
         this.filterResults = data
+        this._syncCompatExpanded()
       } catch (e) {
         this.error = e.response?.data?.error || e.displayMessage || 'Ошибка'
       } finally { this.filtering = false }
+    },
+
+    toggleCompat() {
+      this.compatExpanded = !this.compatExpanded
+    },
+
+    // Сворачиваем аккордеон «Совместимые», если есть точные совпадения;
+    // иначе разворачиваем (точных нет — смотреть совместимые есть смысл).
+    _syncCompatExpanded() {
+      this.compatExpanded = !(this.filterResults && this.filterResults.candidates && this.filterResults.candidates.length)
     },
 
     async selectProduct(productId) {
@@ -962,6 +1016,23 @@ h3 { margin: 0 0 8px; font-size: 1rem; }
 .btn-select:hover { background: #d0ffd0; }
 
 .candidates { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; }
+.result-group { margin-top: 12px; }
+.result-group-title {
+  margin: 0 0 4px; font-size: 0.9rem; color: #333;
+  display: flex; align-items: center; gap: 6px;
+}
+.count-badge {
+  background: #e5e7eb; color: #374151; font-size: 0.72rem;
+  padding: 1px 7px; border-radius: 10px; font-weight: 600;
+}
+.accordion-header {
+  width: 100%; text-align: left; padding: 8px 10px;
+  background: #f3f4f6; border: 1px solid #e0e0e0; border-radius: 6px;
+  cursor: pointer; font-size: 0.9rem; color: #333;
+  display: flex; align-items: center; gap: 6px;
+}
+.accordion-header:hover { background: #eef2ff; }
+.accordion-arrow { width: 14px; display: inline-block; color: #666; }
 .candidate-card {
   border: 1px solid #e0e0e0; border-radius: 6px; padding: 10px;
   display: flex; justify-content: space-between; align-items: center; background: #fff;

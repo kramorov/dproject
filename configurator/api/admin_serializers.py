@@ -52,6 +52,23 @@ class DerivationRuleSerializer(serializers.ModelSerializer):
     def get_target_type_code(self, obj):
         return obj.target_type.code if obj.target_type else None
 
+    def validate(self, attrs):
+        source_type = attrs.get('source_type')
+        scope = attrs.get('source_scope', 'product')
+        mode = attrs.get('transform_mode', 'copy')
+        if (
+            source_type is None
+            and scope in ('product', 'own')
+            and mode in ('copy', 'map', 'function')
+        ):
+            raise serializers.ValidationError({
+                'source_scope': (
+                    'Правило без источника (source_type=null) может читать только '
+                    'global или быть constant/switch.'
+                ),
+            })
+        return attrs
+
 
 class EquipmentTypeParameterSerializer(serializers.ModelSerializer):
     equipment_type_code = serializers.SerializerMethodField()

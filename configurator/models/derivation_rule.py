@@ -47,8 +47,14 @@ class DerivationRule(models.Model):
     source_type = models.ForeignKey(
         "core.EquipmentType",
         on_delete=models.CASCADE,
+        null=True,
+        blank=True,
         related_name="derivations_from",
-        help_text="Тип-источник (откуда берём значение)",
+        help_text=(
+            "Тип-источник (откуда берём значение). null — глобальное/константное "
+            "правило без привязки к родителю (действует для любого источника; "
+            "доступен только source_scope=global/constant)."
+        ),
     )
     source_scope = models.CharField(
         max_length=16,
@@ -61,10 +67,12 @@ class DerivationRule(models.Model):
     )
     source_product_field = models.CharField(
         max_length=128,
+        blank=True,
+        default="",
         help_text=(
             "Путь к значению в выбранном scope (вложенные пути через __). "
             "Например, у модели PA есть поле port_size_npt — его значение "
-            "пойдёт в target"
+            "пойдёт в target. Для constant/switch может быть пустым."
         ),
     )
 

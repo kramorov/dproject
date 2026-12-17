@@ -329,3 +329,101 @@ CompositionGroup»: для **значений** это не конфликт (п
   «Группа»-scope, Приоритет — сортировка по убыванию). Легенда значений scope.
 - **Легаси-чистка**: удалены 9 мёртвых правил (electric-actuator/ea-posi/pa-posi),
   остались 5 thread-правил dv→fitting/cable-gland.
+
+---
+
+## 15. `global.exd` — список, не id (2026-12-17)
+
+Смоук switch-правила «exd ≠ общепром → нерж» (правило №29, manual) вскрыл,
+что `global_requirements.exd` — **не одиночный id**, а:
+
+- `[2, 4, 16, 67, 78]` — список совместимых `ExdOption.id` (выбрана ВЗ);
+- `['_none_']` — общепром («без взрывозащиты», sentinel ExdFilter);
+- `['_empty_']` — нет совместимых (sentinel ExdFilter);
+- `null` / `[]` — не задано.
+
+Поэтому условие `{"field": "global.exd", "operator": "not_exact", "value": "1"}`
+было мёртвым: `_coerce(список)` даёт строковый repr `"[2, 4]"`, который никогда
+не равен `1` → правило срабатывало всегда (и для общепром, и для «не задано»).
+
+Исправлено (2026-12-17):
+
+- **`condition.py`**: `is_set` теперь считает «пусто» sentinel'ы `_none_`/`_empty_`
+  (скалярно и списком), а `exact`/`not_exact`/`in`/`not_in` сравнивают списковое
+  `actual` поэлементно (не строковый repr).
+- **Правило №29** — теперь идиоматично для switch: условие перенесено в ветку,
+  гейта правила нет:
+  `condition=null`, `switch=[{"condition": {"field":"global.exd","operator":"is_set"},
+  "value":"4"}]`. Итог: switch срабатывает только при реальной ВЗ (`exd=[ids]`),
+  не срабатывает для `null`/`[]`/`['_none_']`/`['_empty_']`.
+
+### Разделение двух уровней условий (2026-12-17)
+
+В правиле два разных «Condition», их роли путались:
+
+- `DerivationRule.condition` (строка «Condition» в UI) — **гейт всего правила**,
+  проверяется первым (`cascade.py:108-110`), для всех transform_mode.
+- `transform_config[i].condition` (ветки switch) — **выбор ветки**
+  (`cascade._apply_switch`): первая ветка с пустым/истинным условием отдаёт value.
+
+`switch` с одной веткой «Без условия» + гейт `Condition` — это ровно `constant`+
+гейт. Чтобы не было двух уровней условий у одного правила, в `PipelineConfigPage`:
+строка «Condition» теперь **скрыта при `transform_mode === 'switch'`** (условия —
+только в ветках), для остальных режимов — подпись «применяется ко всему правилу;
+у switch — условия в ветках». При переходе в switch `d.condition` сбрасывается, а
+`buildDerivationPayload` принудительно шлёт `condition: null` для switch.
+
+Остаточный вопрос: `ExdOption` id=1 (code='', name='') — корень «без ограничений»
+(`get_compatible_ids()` возвращает все). В живых `global_requirements` не встречается
+(UI общепром использует sentinel `_none_`, а не id=1); если когда-нибудь появится
+`exd=[1]`, `is_set` даст True и правило сработает — при необходимости добавить
+нормализацию id=1 → «пусто».
+
+Лейбл «общепром» в селекторе условий `global.exd` (и в source/target опциях через
+`_opt`) раньше падал в `str(id)` = «1», т.к. у id=1 `name`/`code` пустые, а название
+лежит в `exd_full_code`. Исправлено: `DerivationValueOptionsView._opt` фолбэком
+теперь берёт `str(o)` (у ExdOption — `name → exd_full_code → 'Exd'`) → «Общепромышленное».
+
+Также: значение `constant`/`switch` пишется в `cascade_params` строкой (как пришло
+из типизированного селектора, напр. `'4'`), тогда как `copy`/`function` дают нативный
+тип (`int`). На SQLite `filter(pipe_material='4')` совпадает с id=4, но это хрупко —
+кандидат на приведение значений FK-таргетов к `int`.
+
+---
+
+## 16. Явные глобальные правила вместо global_key (2026-12-17)
+
+Глобальные требования (exd/ip/temp) раньше пробрасывались в фильтр компонента
+автоматически через `FilterDefinition.global_key` в `filter_engine._build_filter_params`.
+Заменено на явные правила:
+
+- **`DerivationRule.source_type` → nullable** (миграция configurator 0025):
+  `null` = «любой источник» (глобальное/константное правило без родителя).
+- **`resolve_derivation_params(source_type=None, target_type=...)`** — матчит только
+  `source_type__isnull=True` (глобальный путь). Родительский каскад
+  (`source_type=родитель`) null-source правила НЕ видит.
+- **`_build_filter_params`** переписан: приоритет теперь `cascade < global < own`
+  (глобал — через null-source правила, вычисляется на лету из актуальных
+  global_requirements; own перекрывает). Заодно убран старый баг «cascade перекрывал own».
+- **`seed_global_derivation_rules`** (management-команда): сидит null-source правила
+  `global-><тип>:<param>` из `global_key` всех каталогов (21 правило).
+- **Форма компонента**: `global_only` сужен до `{'climate'}` — exd/ip/temp теперь в форме
+  как опциональные (пусто = «из глобальных»; своё значение = переопределение глобала).
+- **UI правил**: Transform — первым селектором; `composition_group` — «Для всех групп» /
+  конкретная группа.
+
+UI правил: в дереве слева добавлен узел «Глобальные правила» (без источника) —
+null-source правила видны и редактируются как обычные (сгруппированы по global-полям
+ exd/ip/temp_min/temp_max).
+
+Дополнения после ревью:
+
+- `source_product_field` → blank (миграция 0026); constant/switch не требуют поля
+  источника; в UI кнопка «+ Правило без поля (constant/switch)».
+- `_build_filter_params` гейтится по `equipment_type`, а не по `global_requirements` —
+  constant null-source работает при пустом глобале.
+- `condition.icontains` — поэлементно для списков.
+- `DerivationRuleSerializer.validate` — null-source + scope product/own запрещён для
+  copy/map/function.
+- Известное ограничение: `exact_count`/`compatible_count` в `apply_filters_and_split` —
+  постраничные (в пределах `limit`), а не полные итоги.

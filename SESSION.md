@@ -699,3 +699,91 @@ goods/MBOM/КП) как Chief Engineer. Исправлено 6 дефектов;
 2. Смоук constant-дефолта «Тип кабеля» для КВ.
 3. Отложенное: `FilterDefinition.default_value` (не подключён) — альтернатива
    констант-правилам; вход `/selector/complex` на выбор CompositionGroup.
+
+---
+
+# SESSION — 2026-12-17 (Derivation Rules: смоук switch/constant + фикс условия exd)
+
+Канон данных — `db.sqlite3`. Живой документ — `derivation-rules.md` (§15),
+концепция — `configurator.md`.
+
+## Сделано
+
+- **Смоук switch-правила №29** («exd ≠ общепром → нерж»): правило срабатывало
+  ВО ВСЕХ случаях (`pipe_material_id='4'`), т.к. `global_requirements.exd` — это
+  **список** id (`[2,4,16,67,78]`) или `['_none_']`/`null`, а `_coerce(список)`
+  давал строковый repr → `not_exact "1"` всегда True.
+- **`configurator/services/condition.py`**: `is_set` теперь считает «пусто»
+  sentinel'ы `_none_`/`_empty_` (скалярно и списком); `exact`/`not_exact`/`in`/
+  `not_in` сравнивают списковое `actual` поэлементно.
+- **Правило №29** (данные db.sqlite3): condition перенесён в ветку switch
+  (`condition=null`, `switch=[{condition: {field:global.exd, operator:is_set},
+  value:"4"}]`). Теперь switch срабатывает только при реальной ВЗ.
+- **UI (PipelineConfigPage)**: строка «Condition» скрыта при
+  `transform_mode === 'switch'` (условия — только в ветках); для остальных режимов
+  подпись «применяется ко всему правилу; у switch — условия в ветках». При входе в
+  switch `d.condition` сбрасывается, `buildDerivationPayload` шлёт `condition: null`
+  для switch (убрана путаница switch↔constant: switch с одной веткой «Без условия»
+  + гейт == constant + гейт).
+- **UI (значение цели селектором)**: `watch(drSelectedRules)` подгружал
+  `target_value_options` только для `map`; теперь и для `constant`/`switch` —
+  финальное значение ветки/константы выбирается типизированным селектором
+  (напр. `pipe_material_id` → «Сталь нержавеющая» вместо голого `4`).
+- **Лейбл «общепром» в exd-селекторе**: `DerivationValueOptionsView._opt` для
+  `ExdOption` id=1 (пустые name/code, название в `exd_full_code`) отдавал «1»;
+  фолбэк заменён на `str(o)` → теперь «Общепромышленное».
+- **Смоук constant-дефолта «Тип кабеля» для КВ**: механизм работает —
+  `resolve_derivation_params` кладёт `cable_type_id` в `cascade_params` (ниже
+  own/global, т.е. дефолт). Временное правило удалено; доменное значение
+  «Тип кабеля» по умолчанию — решение за пользователем.
+- **Тесты**: +2 в `configurator/tests/test_services.py` (is_set со списком/
+  sentinel'ами; not_exact поэлементно).
+- **Комплексный подбор: точное/совместимое раздельно**
+  (`filter_engine.py` + `ComplexSelectionPage.vue`): `filter_by_requirements`
+  переведён на `split_mode='auto'` + `show_compatible='true'`; в `filter_results`
+  добавлены `compatible_candidates`/`exact_count`/`compatible_count`/`split_filter`/
+  `split_value`. Фронт: блок «Точное соответствие» (если пусто — надпись «Нет точных
+  соответствий»), ниже аккордеон «Совместимые» — развёрнут если точных нет, свернут
+  если есть (toggle по клику).
+- **Явные глобальные правила вместо global_key**: `DerivationRule.source_type` →
+  nullable (миграция configurator 0025, `null` = «любой источник»);
+  `resolve_derivation_params` матчит null-source; `_build_filter_params` переписан
+  (приоритет `cascade < global < own`, глобал — через null-source правила на лету,
+  убран баг «cascade перекрывал own»); команда `seed_global_derivation_rules` (21 правило
+  `global-><тип>:<param>`); `global_only` сужен до `climate` (exd/ip/temp в форме
+  компонента как опциональные). UI: Transform первым селектором; composition_group —
+  «Для всех групп». Тесты +1 (null-source), переименован test_global_rules_apply.
+
+## Проверено
+
+- `configurator/tests/runtests.py` — 48/48 OK (exit 0).
+- `manage.py check` — no issues.
+- `cd frontend; npm run build` — собирается (PipelineConfigPage chunk).
+- Смоук каскада: `exd=[ids]` → pipe_material_id; `null/[]/['_none_']/['_empty_']`
+  → нет pipe_material_id (после переноса условия в ветку — поведение сохранено).
+- Смоук split: `filter_by_requirements(thread_id=8 G1/4)` → total=38, exact=18 (G),
+  compatible=20 (R), `split_filter=thread_id`.
+
+## Осталось / заметки
+
+- `ExdOption` id=1 (code='') — корень «без ограничений»; в живых global_requirements
+  не встречается, но `exd=[1]` дал бы срабатывание — при необходимости нормализация.
+- Значения `constant`/`switch` пишутся строкой (`'4'`), FK-таргетам лучше приводить
+  к `int` (на SQLite работает, но хрупко).
+- Незакоммичено (накопленное): configurator (condition.py, filter_engine.py, cascade.py,
+  derivation_rule.py, views.py, tests, миграция 0025, seed-команда, db.sqlite3),
+  frontend (PipelineConfigPage.vue, ComplexSelectionPage.vue), + предыдущие сессии.
+- UI: null-source правила теперь видны/редактируются в дереве PipelineConfigPage
+  (узел «Глобальные правила» → global-поля exd/ip/temp_min/temp_max).
+- **Ревью-фиксы**: P1 гейт `_build_filter_params` теперь по `equipment_type`, а не по
+  `global_requirements` (constant null-source работает при пустом глобале); P2
+  `source_product_field` → blank (миграция 0026) + правило без поля в UI
+  (+ constant/switch не требуют Field); P4 `icontains` со списком; P5 валидация
+  сериализатора (null-source + product/own запрещён для copy/map/function).
+
+## Что дальше
+
+- Решить доменное значение «Тип кабеля» по умолчанию для КВ и завести
+  constant-правило (или `FilterDefinition.default_value` — отложено).
+- Вход `/selector/complex` перевести с EquipmentType на выбор CompositionGroup
+  (согласовано ранее, не сделано).

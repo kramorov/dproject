@@ -45,34 +45,46 @@ def get_filter_definitions_for_model(model_class) -> list:
 def _build_filter_params(component: ComponentRequirement) -> dict:
     """Собирает params для apply_filters_and_split из требований компонента.
 
-    Ключи — param_name из FilterDefinition (совпадают с own_requirements
-    фронта и cascade_params из DerivationRule).
-
-    Глобальные требования пробрасываются через FilterDefinition.global_key:
-    канонический ключ (exd/ip/temp_min/temp_max) маппится в локальный
-    ``param_name`` фильтра конкретной модели, поэтому здесь нет хардкода
-    exd_id/work_temp_min/... .
+    Приоритет (низкий → высокий):
+      1. cascade_params    — производные значения (DerivationRule от родителя);
+      2. глобальные правила — явные null-source правила из global_requirements
+         сборки (source_type=null, scope=global);
+      3. own_requirements   — явное требование пользователя (высший).
     """
     params: dict[str, Any] = {}
 
+    # 1. Производные параметры (DerivationRule от родителя) — самые низкие.
+    params.update(component.cascade_params or {})
+
+    # 2. Глобальные требования сборки — через явные null-source правила.
+    #    Вычисляются на лету, чтобы отражать актуальные global_requirements
+    #    без отдельного пересчёта каскада. Constant-правила не зависят от g.
     g = component.assembly.global_requirements or {} if component.assembly else {}
-    if g and component.equipment_type:
+    if component.equipment_type:
         try:
-            model_class = get_product_model_class(component.equipment_type)
-            for fd in get_filter_definitions_for_model(model_class):
-                key = getattr(fd, 'global_key', None)
-                if key and key in g and g[key] is not None:
-                    params[fd.param_name] = g[key]
+            from configurator.services.cascade import resolve_derivation_params
+            global_params = resolve_derivation_params(
+                source_type=None,
+                target_type=component.equipment_type,
+                source_specs={},
+                product_id=None,
+                global_specs=g,
+                own_specs={},
+                composition_group_id=(
+                    component.assembly.composition_group_id if component.assembly else None
+                ),
+            )
+            params.update(global_params)
         except Exception as exc:
-            # Незарегистрированный тип или отсутствие фильтров — пропускаем
-            # глобальную часть; own/cascade всё равно попадут ниже.
+            # Незарегистрированный тип или отсутствие правил — пропускаем;
+            # own/cascade всё равно попадут ниже.
             logger.warning(
-                "_build_filter_params: global requirements skipped for %s: %s",
+                "_build_filter_params: global rules skipped for %s: %s",
                 getattr(component.equipment_type, 'code', '?'), exc,
             )
 
+    # 3. Собственные требования — высший приоритет.
     params.update(component.own_requirements or {})
-    params.update(component.cascade_params or {})
     return params
 
 
@@ -129,19 +141,28 @@ def filter_by_requirements(
 
     params['limit'] = max_results
     params['offset'] = 0
+    # Точное/совместимое разделение (как в инженерном подборе каталога):
+    # THREAD_COMPATIBLE/FUNCTION_COMPATIBLE отдают exact + compatible списками.
+    params['show_compatible'] = 'true'
 
     result = model_class.apply_filters_and_split(
         params=params,
         filter_definitions=filter_defs,
         base_queryset=model_class.objects.filter(is_active=True),
-        split_mode='off',
+        split_mode='auto',
         serializer=_serialize_catalog_candidate,
     )
 
     candidates = result.get('data', [])
+    compatible = result.get('compatible_data', [])
     component.filter_results = {
         'candidates': candidates,
+        'compatible_candidates': compatible,
         'total': result.get('total', len(candidates)),
+        'exact_count': result.get('exact_count', len(candidates)),
+        'compatible_count': result.get('compatible_count', len(compatible)),
+        'split_filter': result.get('split_filter'),
+        'split_value': result.get('split_value'),
         'relaxed': False,
         'relaxation_detail': '',
         'filters_applied': result.get('filters_applied', {}),
@@ -677,7 +698,12 @@ def _resolve_exd_id(exd_value) -> int | None:
 def _empty_result(reason: str) -> dict:
     return {
         'candidates': [],
+        'compatible_candidates': [],
         'total': 0,
+        'exact_count': 0,
+        'compatible_count': 0,
+        'split_filter': None,
+        'split_value': None,
         'relaxed': False,
         'relaxation_detail': reason,
     }

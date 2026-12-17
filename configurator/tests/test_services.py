@@ -315,9 +315,10 @@ class FilterEngineTest(unittest.TestCase):
         # Каталожный механизм релаксацию не делает — жёсткий фильтр.
         self.assertFalse(result['relaxed'])
 
-    def test_global_key_mapping(self):
-        """Глобальные требования (exd/ip/temp) маппятся в локальные param_name
-        через FilterDefinition.global_key (без хардкода exd_id/work_temp_*)."""
+    def test_global_rules_apply(self):
+        """Глобальные требования (ip/temp) доходят до фильтра через явные
+        null-source DerivationRule (source_type=null, scope=global), а не через
+        FilterDefinition.global_key."""
         from params.models import IpOption
         from configurator.services.filter_engine import _build_filter_params
 
@@ -697,6 +698,61 @@ class DerivationRuleExtendedTest(unittest.TestCase):
             {'body_material': 'Exd'},
         )
         self.assertEqual(self._resolve(rule, global_={}), {})
+
+    def test_is_set_exd_list_and_sentinels(self):
+        """is_set учитывает списковое exd и sentinel'ы «общепром»."""
+        rule = self._rule(
+            source_type=self.lsb_et, target_type=self.cg_et,
+            source_scope='global', source_product_field='exd',
+            target_param='body_material',
+            transform_mode='constant', transform_config='stainless-steel',
+            condition={'field': 'global.exd', 'operator': 'is_set'},
+        )
+        self.assertEqual(
+            self._resolve(rule, global_={'exd': [2, 4]}),
+            {'body_material': 'stainless-steel'},
+        )
+        for empty in (None, [], ['_none_'], ['_empty_'], '_none_', '_empty_', ''):
+            self.assertEqual(
+                self._resolve(rule, global_={'exd': empty}), {}, repr(empty),
+            )
+
+    def test_list_aware_not_exact(self):
+        """not_exact на списке сравнивает поэлементно (не строковое repr)."""
+        rule = self._rule(
+            source_type=self.lsb_et, target_type=self.cg_et,
+            source_scope='global', source_product_field='exd',
+            target_param='body_material',
+            transform_mode='constant', transform_config='x',
+            condition={'field': 'global.exd', 'operator': 'not_exact', 'value': '1'},
+        )
+        self.assertEqual(
+            self._resolve(rule, global_={'exd': [2]}), {'body_material': 'x'},
+        )
+        self.assertEqual(self._resolve(rule, global_={'exd': [1]}), {})
+
+    def test_null_source_global_rule(self):
+        """null-source правило (source_type=None, scope=global) матчится без родителя."""
+        self._rule(
+            source_type=None, target_type=self.cg_et,
+            source_scope='global', source_product_field='ip',
+            target_param='ip_id', transform_mode='copy',
+            code='ext-null-global',
+        )
+        # Глобальный путь: source_type=None → правило находит null-source.
+        params = resolve_derivation_params(
+            source_type=None, target_type=self.cg_et,
+            source_specs={}, product_id=None,
+            global_specs={'ip': 5}, own_specs={},
+        )
+        self.assertEqual(params.get('ip_id'), 5)
+        # Родительский каскад: null-source правило НЕ матчится (это глобальный путь).
+        params2 = resolve_derivation_params(
+            source_type=self.lsb_et, target_type=self.cg_et,
+            source_specs={}, product_id=None,
+            global_specs={'ip': 5}, own_specs={},
+        )
+        self.assertNotIn('ip_id', params2)
 
     def test_when_composite_all_any(self):
         rule = self._rule(

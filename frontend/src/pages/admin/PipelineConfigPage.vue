@@ -188,15 +188,96 @@
     <!-- DerivationRule CRUD -->
     <section v-show="activeTab === 'derivation'" class="section">
       <h2>Derivation Rules</h2>
+      <div class="dr-scope-help">
+        <button type="button" class="scope-help-toggle" @click="scopeHelpExpanded = !scopeHelpExpanded">
+          <span class="scope-help-caret">{{ scopeHelpExpanded ? '▾' : '▸' }}</span>
+          <template v-if="currentScopeInfo">
+            <b>{{ currentScopeInfo.title }}</b>
+            <span class="scope-help-short">{{ currentScopeInfo.short }}</span>
+          </template>
+          <span v-else>Справка по скоупам: «Из выбранного продукта» / «Заданное в фильтре» / «Глобальное (сборка)»</span>
+        </button>
+        <div v-if="scopeHelpExpanded" class="scope-help-body">
+          <template v-if="currentScopeInfo">
+            <p>{{ currentScopeInfo.detail }}</p>
+            <h4 class="scope-help-h">Примеры</h4>
+            <ul class="scope-help-list">
+              <li v-for="(ex, i) in currentScopeInfo.examples" :key="i"><code>{{ ex }}</code></li>
+            </ul>
+          </template>
+          <p v-else>Выбери поле в дереве слева — покажем подробное описание соответствующего скоупа.</p>
+
+          <hr class="scope-help-divider" />
+          <h4 class="scope-help-h">Шпаргалка</h4>
+          <table class="scope-help-table">
+            <thead>
+              <tr><th>Скоуп</th><th>Что читает</th><th>Когда использовать</th></tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><b>Глобальное (сборка)</b></td>
+                <td><code>global_requirements</code> сборки</td>
+                <td>параметр, общий для всей сборки (Exd / IP / t°)</td>
+              </tr>
+              <tr>
+                <td><b>Из выбранного продукта</b></td>
+                <td>поле выбранной модели источника</td>
+                <td>свойство конкретной выбранной позиции (резьба, материал…)</td>
+              </tr>
+              <tr>
+                <td><b>Заданное в фильтре</b></td>
+                <td><code>own_requirements</code> источника</td>
+                <td>требование, заполненное пользователем в форме источника</td>
+              </tr>
+            </tbody>
+          </table>
+
+          <h4 class="scope-help-h">Как задать дефолт</h4>
+          <p>
+            Чтобы для всех детей источника задать фиксированное значение (дефолт),
+            используй <b>Transform = constant</b>: источник при этом не читается, значение
+            кладётся в <code>cascade_params</code> (ниже own/global — собственное требование
+            пользователя его перекроет). Одно правило = одно назначение, поэтому на каждый
+            тип-приёмник — отдельное правило.
+          </p>
+          <p>Пример — «для любого фитинга и глушителя в составе соленоидного клапана задать Наружную резьбу»:</p>
+          <ul class="scope-help-list">
+            <li><code>directional-valve → fitting-thread-pipe: thread_inner_outer_id = constant «2»</code></li>
+            <li><code>directional-valve → fitting-silencer: thread_inner_outer_id = constant «2»</code></li>
+          </ul>
+        </div>
+      </div>
       <div class="split-layout">
         <!-- ЛЕВО: дерево Source → (scope) → Field -->
         <div class="left-panel dr-left">
-          <div class="dr-legend">
-            <div><b>Продукт</b> — поле выбранного продукта-источника (модели).</div>
-            <div><b>Собственное (own)</b> — собственное требование родительского компонента.</div>
-            <div><b>Глобальное</b> — глобальное требование сборки (exd / IP / температура).</div>
-          </div>
           <div class="dr-tree">
+            <div class="dr-source">
+              <div class="dr-source-row"
+                   :class="{ active: drSelection && drSelection.sourceId === 'global' }"
+                   @click="toggleDrSource('global')">
+                <span class="dr-caret">{{ drExpandedSource === 'global' ? '▾' : '▸' }}</span>
+                <span class="label">Глобальные правила</span>
+                <span class="code">без источника · {{ drGlobalCount }}</span>
+              </div>
+              <div v-if="drExpandedSource === 'global'" class="dr-source-fields">
+                <div v-for="g in drFieldGroups" :key="g.key" class="dr-group">
+                  <div class="dr-group-head" @click="toggleDrGroup(g.key)">
+                    <span class="dr-caret">{{ isGroupExpanded(g.key) ? '▾' : '▸' }}</span>
+                    <span class="dr-group-label">{{ g.label }}</span>
+                  </div>
+                  <div v-if="isGroupExpanded(g.key)" class="dr-group-fields">
+                    <div v-for="o in g.options" :key="g.key + ':' + o.value"
+                         class="dr-field-row"
+                         :class="{ active: drSelection && drSelection.sourceId === 'global' && drSelection.scope === g.key && drSelection.field === o.value, 'has-rules': fieldHasRules('global', g.key, o.value) }"
+                         @click="selectDrField(g.key, o.value)">
+                      <span class="label">{{ o.label || o.value }}</span>
+                      <code>{{ o.value }}</code>
+                    </div>
+                    <div v-if="!g.options.length" class="empty">—</div>
+                  </div>
+                </div>
+              </div>
+            </div>
             <div v-for="et in drSourceList" :key="et.id" class="dr-source">
               <div class="dr-source-row"
                    :class="{ active: drSelection && drSelection.sourceId === et.id }"
@@ -229,8 +310,11 @@
 
         <!-- ПРАВО: редактор правил выбранного (Source, Field) -->
         <div class="right-panel dr-right">
-          <div v-if="!drSelection || !drSelection.field" class="empty">
+          <div v-if="!drSelection" class="empty">
             Выберите Source и Field слева, чтобы увидеть правила.
+            <div v-if="drExpandedSource === 'global'" class="actions">
+              <button class="btn-add" @click="addGlobalRuleWithoutField">+ Правило без поля (constant/switch)</button>
+            </div>
           </div>
           <div v-else>
             <div class="pane-head">
@@ -252,27 +336,6 @@
                 <span class="spacer"></span>
                 <button class="btn-save-sm" @click="saveDerivationRule(d)">💾</button>
                 <button class="btn-del" @click="deleteDerivationRule(d.id)">✕</button>
-              </div>
-
-              <div class="dr-rule-row">
-                <label>Target</label>
-                <select v-model="d.target_type" @change="onTargetTypeChange(d)">
-                  <option :value="null">—</option>
-                  <option v-for="et in classifierTypes" :key="et.id" :value="et.id">{{ et.name || et.code }}</option>
-                </select>
-                <select v-model="d.target_param" :disabled="!d.target_type" @change="onTargetParamChange(d)">
-                  <option :value="null">—</option>
-                  <option v-for="p in targetParamOptions(d)" :key="p.value" :value="p.value">{{ p.label || p.value }} ({{ p.value }})</option>
-                </select>
-              </div>
-
-              <div class="dr-rule-row">
-                <label>Группа</label>
-                <select v-model="d.composition_group">
-                  <option :value="null">— Все группы —</option>
-                  <option v-for="g in compositionGroups" :key="g.id" :value="g.id">{{ g.name || g.code }}</option>
-                </select>
-                <span class="hint">scope на CompositionGroup (null = во всех)</span>
               </div>
 
               <div class="dr-rule-row">
@@ -327,8 +390,28 @@
                 <label class="dr-inline" title="Приоритет среди правил одной пары source→target; больше = сильнее">Приоритет <input v-model="d.priority" class="cell-input" size="4" /></label>
               </div>
 
-              <div class="dr-rule-row dr-cond">
-                <label>Condition</label>
+              <div class="dr-rule-row">
+                <label>Target</label>
+                <select v-model="d.target_type" @change="onTargetTypeChange(d)">
+                  <option :value="null">—</option>
+                  <option v-for="et in classifierTypes" :key="et.id" :value="et.id">{{ et.name || et.code }}</option>
+                </select>
+                <select v-model="d.target_param" :disabled="!d.target_type" @change="onTargetParamChange(d)">
+                  <option :value="null">—</option>
+                  <option v-for="p in targetParamOptions(d)" :key="p.value" :value="p.value">{{ p.label || p.value }} ({{ p.value }})</option>
+                </select>
+              </div>
+
+              <div class="dr-rule-row">
+                <label>Группа</label>
+                <select v-model="d.composition_group">
+                  <option :value="null">Для всех групп</option>
+                  <option v-for="g in compositionGroups" :key="g.id" :value="g.id">{{ g.name || g.code }}</option>
+                </select>
+              </div>
+
+              <div v-if="d.transform_mode !== 'switch'" class="dr-rule-row dr-cond">
+                <label>Condition <span class="hint">(применяется ко всему правилу; у switch — условия в ветках)</span></label>
                 <ConditionBuilder v-model="d.condition" :field-groups="drCondFieldGroups" :load-value-options="loadConditionValueOptions" />
               </div>
             </div>
@@ -387,6 +470,37 @@ const drSelection = ref(null)
 // Раскрытость дерева слева: какой Source раскрыт + какие группы полей раскрыты
 const drExpandedSource = ref(null)
 const drExpandedGroups = ref({ product: true, own: true, global: true })
+// Свернутая справка по скоупам наверху вкладки
+const scopeHelpExpanded = ref(false)
+
+const SCOPE_INFO = {
+  product: {
+    title: 'Из выбранного продукта',
+    short: 'Свойство уже выбранной модели источника (резьба, материал, темп. предел).',
+    detail: 'Значение читается из полей ВЫБРАННОЙ позиции компонента-источника (родителя), а не из того, что ты указал в фильтрах. Становится доступным только после выбора конкретной модели. Используй, когда нужно пробросить вниз реальное свойство модели.',
+    examples: [
+      'Клапан → фитинг: pneumatic_connection_thread_id → thread_id — резьба выбранного клапана копируется в фитинг.',
+      'Клапан → КВ: cable_gland_thread_id → thread_id — резьба отверстия выбранного клапана.',
+      'Клапан → фитинг: work_temp_min → temp_min — мин. температура выбранной модели клапана.',
+    ],
+  },
+  own: {
+    title: 'Заданное в фильтре',
+    short: 'Требование, которое пользователь заполнил в форме источника (родителя).',
+    detail: 'Это INPUT — то, что ты указал в фильтрах компонента-источника, а не свойство модели. Например, «Управление = Моностабильный» в форме клапана. Пробрасывается вниз как есть (copy) или через преобразование (map/switch/function).',
+    examples: [
+      'Клапан → …: actuation_id — «Управление», выбранное пользователем в форме клапана.',
+    ],
+  },
+  global: {
+    title: 'Глобальное (сборка)',
+    short: 'Общее требование всей сборки (взрывозащита, IP, температура).',
+    detail: 'Задаётся один раз для всей сборки в блоке «Глобальные требования» (Exd / IP / Климат-температура). Одно и то же для всех компонентов. Для обычного проброса глобальных значений в фильтр правило не нужно (работает global_key) — правило используй для производных значений.',
+    examples: [
+      'Клапан → фитинг: global.exd → pipe_material_id — если задана взрывозащита, материал трубки = нерж.',
+    ],
+  },
+}
 
 const drSourceList = computed(() => {
   const used = new Set(derivationRules.value.map(d => Number(d.source_type)).filter(Boolean))
@@ -395,34 +509,53 @@ const drSourceList = computed(() => {
     .slice()
     .sort((a, b) => String(a.code || a.name || '').localeCompare(String(b.code || b.name || '')))
 })
+const drGlobalCount = computed(() => derivationRules.value.filter(d => d.source_type === null).length)
 function fieldGroupsFor(sourceId) {
   const c = sourceId ? derivationFieldOptions.value[sourceId] : null
   return [
-    { key: 'product', label: 'Продукт', options: (c && c.product_fields) || [] },
-    { key: 'own', label: 'Собственное (own)', options: (c && c.own_params) || [] },
-    { key: 'global', label: 'Глобальное', options: derivationGlobalParams.value || [] },
+    { key: 'product', label: 'Из выбранного продукта', options: (c && c.product_fields) || [] },
+    { key: 'own', label: 'Заданное в фильтре', options: (c && c.own_params) || [] },
+    { key: 'global', label: 'Глобальное (сборка)', options: derivationGlobalParams.value || [] },
   ]
 }
+// Поля глобального (null-source) узла — только global-группа.
+const drGlobalFieldGroups = computed(() => [
+  { key: 'global', label: 'Глобальное (сборка)', options: derivationGlobalParams.value || [] },
+])
 // Дерево слева — поля раскрытого источника
-const drFieldGroups = computed(() => fieldGroupsFor(drExpandedSource.value))
+const drFieldGroups = computed(() =>
+  drExpandedSource.value === 'global'
+    ? drGlobalFieldGroups.value
+    : fieldGroupsFor(drExpandedSource.value)
+)
 // Билдер условия справа — поля источника выбранного правила
-const drCondFieldGroups = computed(() => fieldGroupsFor(drSelection.value ? drSelection.value.sourceId : null))
+const drCondFieldGroups = computed(() => {
+  const src = drSelection.value ? drSelection.value.sourceId : null
+  return src === 'global' ? drGlobalFieldGroups.value : fieldGroupsFor(src)
+})
+// Описание текущего скоупа (для справки наверху вкладки)
+const currentScopeInfo = computed(() => {
+  const scope = drSelection.value && drSelection.value.scope
+  return scope ? SCOPE_INFO[scope] || null : null
+})
 const drSelectedRules = computed(() => {
   const sel = drSelection.value
-  if (!sel || !sel.field) return []
+  if (!sel) return []
+  const isGlobal = sel.sourceId === 'global'
   return derivationRules.value
     .filter(d =>
-      Number(d.source_type) === Number(sel.sourceId) &&
+      (isGlobal ? d.source_type === null : Number(d.source_type) === Number(sel.sourceId)) &&
       (d.source_scope || 'product') === sel.scope &&
       d.source_product_field === sel.field
     )
     .slice()
     .sort((a, b) => (Number(b.priority) || 0) - (Number(a.priority) || 0))
 })
-// Для уже существующих map-правил подгружаем типизированные варианты цели.
+// Для уже существующих правил подгружаем типизированные варианты цели
+// (map/constant/switch рендерят селектор значения цели).
 watch(drSelectedRules, (rules) => {
   for (const d of rules) {
-    if (d.transform_mode === 'map' && d.target_type && d.target_param && d.target_value_options === undefined) {
+    if (['map', 'constant', 'switch'].includes(d.transform_mode) && d.target_type && d.target_param && d.target_value_options === undefined) {
       loadTargetValueOptions(d)
     }
   }
@@ -612,6 +745,7 @@ function onTransformModeChange(d) {
   } else if (d.transform_mode === 'switch') {
     d.transform_config = Array.isArray(d.transform_config) ? d.transform_config : []
     d.transform_map_pairs = []
+    d.condition = null // у switch условия живут в ветках, гейта правила нет
     if (d.target_type && d.target_param) loadTargetValueOptions(d)
   } else {
     d.transform_config = null
@@ -620,11 +754,13 @@ function onTransformModeChange(d) {
 }
 
 function buildDerivationPayload(d) {
-  if (!d.source_type || !d.target_type) { alert('Выберите Source и Target'); return null }
-  if (!d.source_product_field) { alert('Выберите Field (источник)'); return null }
+  if (!d.target_type) { alert('Выберите Target'); return null }
   if (!d.target_param) { alert('Выберите Param (цель)'); return null }
 
   const mode = d.transform_mode || 'copy'
+  if (['copy', 'map', 'function'].includes(mode) && !d.source_product_field) {
+    alert('Выберите Field (источник)'); return null
+  }
   let transform_config = null
   if (mode === 'map') {
     transform_config = pairsToMap(d.transform_map_pairs)
@@ -649,7 +785,7 @@ function buildDerivationPayload(d) {
     transform_config,
     priority: Number(d.priority) || 0,
     is_active: d.is_active,
-    condition: d.condition || null,
+    condition: mode === 'switch' ? null : (d.condition || null),
     composition_group: d.composition_group || null,
   }
 }
@@ -665,12 +801,13 @@ function drSourceCount(id) {
 }
 function fieldHasRules(sourceId, scope, field) {
   return derivationRules.value.some(d =>
-    Number(d.source_type) === Number(sourceId) &&
+    (sourceId === 'global' ? d.source_type === null : Number(d.source_type) === Number(sourceId)) &&
     (d.source_scope || 'product') === scope &&
     d.source_product_field === field
   )
 }
 function sourceName(id) {
+  if (id === 'global') return 'Глобальные правила'
   const et = classifierTypes.value.find(x => Number(x.id) === Number(id))
   return et ? (et.name || et.code) : String(id)
 }
@@ -681,7 +818,7 @@ function toggleDrSource(id) {
   }
   drExpandedSource.value = id
   drExpandedGroups.value = { product: true, own: true, global: true }
-  if (id) loadDerivationFields(id)
+  if (id && id !== 'global') loadDerivationFields(id)
 }
 function isGroupExpanded(key) {
   return !!drExpandedGroups.value[key]
@@ -695,14 +832,14 @@ function selectDrField(scope, field) {
   const srcId = drExpandedSource.value
   if (srcId == null) return
   drSelection.value = { sourceId: srcId, scope, field }
-  loadSourceValueOptions(srcId, field)
+  if (srcId !== 'global') loadSourceValueOptions(srcId, field)
 }
 function addDerivationRuleForSelection() {
   const sel = drSelection.value
   if (!sel || !sel.field) return
   derivationRules.value.push(withDerivationUI({
     code: '',
-    source_type: sel.sourceId,
+    source_type: sel.sourceId === 'global' ? null : sel.sourceId,
     source_scope: sel.scope,
     source_product_field: sel.field,
     target_type: null,
@@ -714,6 +851,24 @@ function addDerivationRuleForSelection() {
     condition: null,
     composition_group: null,
   }))
+}
+function addGlobalRuleWithoutField() {
+  // Глобальное/constant правило без поля-источника (source_type=null, пустой field).
+  derivationRules.value.push(withDerivationUI({
+    code: '',
+    source_type: null,
+    source_scope: 'global',
+    source_product_field: '',
+    target_type: null,
+    target_param: null,
+    transform_mode: 'constant',
+    transform_config: null,
+    priority: 0,
+    is_active: true,
+    condition: null,
+    composition_group: null,
+  }))
+  drSelection.value = { sourceId: 'global', scope: 'global', field: '' }
 }
 function addSwitchBranch(d) {
   if (!Array.isArray(d.transform_config)) d.transform_config = []
@@ -867,8 +1022,25 @@ select { padding: 4px 8px; border-radius: 4px; border: 1px solid #ddd; font-size
 
 /* ── Derivation Rules: Source → Field tree + rule editor ── */
 .dr-left { width: 260px; }
-.dr-legend { border: 1px solid #e5e7eb; border-radius: 6px; padding: 8px 10px; margin-bottom: 10px; background: #fafafa; font-size: 12px; color: #555; display: flex; flex-direction: column; gap: 4px; }
-.dr-legend b { color: #374151; }
+.dr-scope-help { border: 1px solid #e5e7eb; border-radius: 8px; background: #f8fafc; margin-bottom: 14px; }
+.scope-help-toggle {
+  width: 100%; text-align: left; background: none; border: none;
+  padding: 10px 12px; cursor: pointer; font-size: 13px; color: #333;
+  display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+}
+.scope-help-toggle:hover { background: #eef2ff; }
+.scope-help-caret { color: #666; min-width: 12px; }
+.scope-help-short { color: #666; font-weight: 400; }
+.scope-help-body { padding: 4px 12px 12px 32px; font-size: 13px; color: #444; }
+.scope-help-body p { margin: 4px 0; }
+.scope-help-h { margin: 10px 0 4px; font-size: 12px; color: #333; }
+.scope-help-list { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 4px; }
+.scope-help-list code { font-size: 12px; color: #2563eb; background: #eef2ff; padding: 1px 5px; border-radius: 4px; }
+.scope-help-divider { border: none; border-top: 1px solid #e5e7eb; margin: 12px 0; }
+.scope-help-table { border-collapse: collapse; width: 100%; font-size: 12px; margin: 6px 0 4px; }
+.scope-help-table th, .scope-help-table td { border: 1px solid #e5e7eb; padding: 5px 8px; text-align: left; vertical-align: top; }
+.scope-help-table th { background: #eef2ff; color: #374151; font-weight: 600; }
+.scope-help-table code { color: #2563eb; background: #eef2ff; padding: 1px 4px; border-radius: 3px; font-size: 11px; }
 .dr-tree { display: flex; flex-direction: column; gap: 2px; }
 .dr-source-row, .dr-field-row { display: flex; gap: 8px; align-items: center; padding: 6px 8px; cursor: pointer; border-radius: 4px; font-size: 13px; }
 .dr-source-row:hover, .dr-field-row:hover { background: #f0f4ff; }

@@ -521,9 +521,10 @@ def _build_filter_schema_fields(et):
     # ── Каталожный FilterDefinition — единый источник правды ──
     filter_defs = get_filter_definitions_for_model(model_class)
 
-    # Параметры, задаваемые глобально (Exd/климат) — не дублируем их
-    # в форме отдельного компонента.
-    global_only = {'exd_id', 'climate', 'work_temp_min', 'work_temp_max', 'ip_id'}
+    # Климат — отдельный слайдер в блоке глобальных требований (не дублируем).
+    # exd/ip/temp показываем в форме компонента как опциональные: пусто =
+    # «из глобальных требований», своё значение = переопределение глобала.
+    global_only = {'climate'}
 
     fields = []
     for fd in filter_defs:
@@ -538,6 +539,7 @@ def _build_filter_schema_fields(et):
             'label': fd.label,
             'filter_type': getattr(fd.filter_type, 'value', fd.filter_type),
             'data_source_type': getattr(fd.data_source_type, 'value', fd.data_source_type),
+            'global_key': getattr(fd, 'global_key', None),
             'options': options,
         })
     return fields
@@ -789,7 +791,9 @@ class DerivationValueOptionsView(APIView):
 
     @staticmethod
     def _opt(o):
-        name = getattr(o, 'name', None) or getattr(o, 'code', None) or str(o.id)
+        # Для ExdOption «общепром» (id=1) name/code пустые, а осмысленное
+        # название лежит в exd_full_code → используем str(o) как фолбэк.
+        name = getattr(o, 'name', None) or getattr(o, 'code', None) or str(o) or str(o.id)
         return {'value': str(o.id), 'label': name}
 
 

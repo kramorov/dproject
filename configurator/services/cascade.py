@@ -70,11 +70,20 @@ def resolve_derivation_params(
         {target_param: value} — значения, проброшенные из источника. Пустой dict,
         если правил для пары нет или ни одно не сработало.
     """
-    rules = DerivationRule.objects.filter(
-        source_type=source_type,
-        target_type=target_type,
-        is_active=True,
-    )
+    if source_type is None:
+        # Глобальные/константные правила без привязки к родителю:
+        # действуют для любого источника (scope global / constant).
+        rules = DerivationRule.objects.filter(
+            source_type__isnull=True,
+            target_type=target_type,
+            is_active=True,
+        )
+    else:
+        rules = DerivationRule.objects.filter(
+            source_type=source_type,
+            target_type=target_type,
+            is_active=True,
+        )
     if composition_group_id is not None:
         group_ids = [composition_group_id]
         try:
