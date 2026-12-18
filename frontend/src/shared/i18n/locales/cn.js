@@ -461,6 +461,7 @@ export default {
   'menu.mediaLibrary': '媒体库',
   'menu.storageBackup': '存储备份',
   'menu.configuratorRules': '配置器规则',
+  'menu.selectionRecommendations': '选型建议',
   'menu.permissions': '权限',
   'menu.tools': '工具',
   'menu.imageProcessing': '图像处理',

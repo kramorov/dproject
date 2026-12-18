@@ -83,8 +83,17 @@ def _build_filter_params(component: ComponentRequirement) -> dict:
                 getattr(component.equipment_type, 'code', '?'), exc,
             )
 
+    # Точный id взрывозащиты из глобального каскада — hint для разделения
+    # exact/compatible (не FilterDefinition-параметр; читается в
+    # apply_filters_and_split как {param_name}_exact). Не применяем, если
+    # компонент переопределил exd собственным требованием — иначе hint устарел бы.
+    exd_exact = g.get('exd_exact_id')
+    own = component.own_requirements or {}
+    if exd_exact is not None and 'exd_id' not in own:
+        params['exd_id_exact'] = exd_exact
+
     # 3. Собственные требования — высший приоритет.
-    params.update(component.own_requirements or {})
+    params.update(own)
     return params
 
 
@@ -605,10 +614,27 @@ def _filter_pa_selector(component: ComponentRequirement) -> dict:
     own = component.own_requirements or {}
     rev_map = _build_pa_reverse_map(component.equipment_type)
 
-    # Строим payload для PA selector
-    torque_val = _get_value(effective, own, rev_map, 'torque_nm', 0)
-    if not torque_val or float(torque_val) <= 0:
-        return _empty_result("Не указан крутящий момент (torque_nm). Заполните требования.")
+    # Момент с запасом: как на /selector/pa — torque_without_safety × safety_factor.
+    # Допускаем и готовый torque_with_safety / legacy torque_nm.
+    def _f(v):
+        try:
+            return float(v)
+        except (TypeError, ValueError):
+            return None
+
+    tws = _f(_get_value(effective, own, rev_map, 'torque_without_safety'))
+    sf = _f(_get_value(effective, own, rev_map, 'safety_factor'))
+    if tws and sf:
+        torque_with_safety = tws * sf
+    else:
+        torque_with_safety = _f(
+            _get_value(effective, own, rev_map, 'torque_with_safety')
+            or _get_value(effective, own, rev_map, 'torque_nm', 0)
+        )
+    if not torque_with_safety or torque_with_safety <= 0:
+        return _empty_result(
+            "Не указан момент с запасом (заполните «Момент без запаса» и «Коэффициент запаса»)."
+        )
 
     # Резолвим actuator_variety_code из ID
     variety_code = _get_value(effective, own, rev_map, 'actuator_variety_code', 'DA')
@@ -617,7 +643,9 @@ def _filter_pa_selector(component: ComponentRequirement) -> dict:
         variety_code = _resolve_variety_code(variety_id)
 
     payload = {
-        'torque_with_safety': float(torque_val),
+        'torque_with_safety': torque_with_safety,
+        'torque_without_safety': tws if tws else None,
+        'safety_factor': sf if sf else None,
         'air_pressure_id': _get_value(effective, own, rev_map, 'air_pressure_id'),
         'actuator_variety_id': variety_id,
         'actuator_variety_code': variety_code,
@@ -626,6 +654,9 @@ def _filter_pa_selector(component: ComponentRequirement) -> dict:
         'exd_id': _resolve_exd_id(_get_value(effective, own, rev_map, 'exd')),
         'coating_id': _get_value(effective, own, rev_map, 'coating_id'),
         'manual_override_id': _get_value(effective, own, rev_map, 'manual_override_id'),
+        'body_material_id': _get_value(effective, own, rev_map, 'body_material_id'),
+        'shaft_material_id': _get_value(effective, own, rev_map, 'shaft_material_id'),
+        'shaft_material_specified_id': _get_value(effective, own, rev_map, 'shaft_material_specified_id'),
         'temp_min': int(_get_value(effective, own, rev_map, 'temp_min', 0) or 0),
         'temp_max': int(_get_value(effective, own, rev_map, 'temp_max', 0) or 0),
     }

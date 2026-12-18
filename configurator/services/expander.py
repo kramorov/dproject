@@ -75,7 +75,7 @@ def expand_composition_group(
             path_prefix="",
             level=1,
             order_counter=[0],
-            seen=set(),
+            ancestors=set(),
             group_type_override=None,
         )
 
@@ -115,18 +115,24 @@ def _expand_node(
     path_prefix: str,
     level: int,
     order_counter: list[int],
-    seen: set[int],
+    ancestors: set[int],
     group_type_override: Optional[str] = None,
 ) -> None:
     """
     Рекурсивно создаёт ComponentRequirement для одного узла CompositionGroup
     и всех его потомков (children + references).
     """
-    # Защита от циклов (references)
-    if cg_node.id in seen:
-        logger.warning("Cycle detected in CompositionGroup references: node #%d already visited", cg_node.id)
+    # Защита от циклов: пропускаем узел только если он уже есть в цепочке
+    # предков ТЕКУЩЕЙ ветки. Повторные ссылки на один и тот же узел из разных
+    # веток (ромбовидная структура, напр. «БКВ со скобой и КВ» дважды) —
+    # разворачиваются корректно, потому что каждая ветка получает свой snapshot.
+    if cg_node.id in ancestors:
+        logger.warning(
+            "Cycle detected in CompositionGroup references: node #%d already on ancestor path",
+            cg_node.id,
+        )
         return
-    seen.add(cg_node.id)
+    branch = ancestors | {cg_node.id}
 
     # ── 1. EquipmentTypes этого узла ──
     equipment_types = list(
@@ -192,7 +198,7 @@ def _expand_node(
             path_prefix=child_path_prefix,
             level=level + 1,
             order_counter=order_counter,
-            seen=seen,
+            ancestors=branch,
             group_type_override=None,
         )
 
@@ -208,6 +214,6 @@ def _expand_node(
             path_prefix=ref_path_prefix,
             level=level + 1,
             order_counter=order_counter,
-            seen=seen,
+            ancestors=branch,
             group_type_override=ref_override,
         )

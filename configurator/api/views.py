@@ -219,10 +219,17 @@ class AssemblyFixateView(APIView):
         assembly = get_object_or_404(AssemblyRequirements, pk=pk)
         user = request.user if getattr(request.user, 'is_authenticated', False) else None
         try:
-            fixate(assembly, user=user, comment=request.data.get('comment', ''))
+            result = fixate(assembly, user=user, comment=request.data.get('comment', ''))
         except ValueError as e:
             return Response({'error': str(e)}, status=status.HTTP_400_BAD_REQUEST)
-        return Response(AssemblyRequirementsSerializer(assembly).data)
+        reused = result.pk != assembly.pk
+        if reused:
+            # Избыточный черновик (тот же состав, что у существующей сборки) —
+            # удаляем, чтобы не плодить дубликаты в БД.
+            assembly.delete()
+        data = AssemblyRequirementsSerializer(result).data
+        data['reused'] = reused
+        return Response(data)
 
 
 class AssemblyBomView(APIView):
@@ -587,6 +594,48 @@ class IpOptionsView(APIView):
         ])
 
 
+class RecommendationView(APIView):
+    """GET /api/configurator/recommendation/?source_type=<code>&target_type=<code>
+
+    Рекомендация по выбору опций приёмника для пары источник→приёмник (Markdown).
+    Приоритет: точное совпадение (source,target), затем глобальная (source=null,
+    target). Возвращает {title, text, source_type_code, target_type_code} или 404.
+    """
+    permission_classes = [AllowAny]
+
+    def get(self, request):
+        from core.models import EquipmentType
+        from configurator.models import SelectionRecommendation
+
+        source_code = (request.query_params.get('source_type') or '').strip()
+        target_code = (request.query_params.get('target_type') or '').strip()
+        if not target_code:
+            return Response({'error': 'target_type query param required'}, status=400)
+
+        source = EquipmentType.objects.filter(code=source_code, is_active=True).first() if source_code else None
+        target = EquipmentType.objects.filter(code=target_code, is_active=True).first()
+        if target is None:
+            return Response({'error': f'Unknown target_type: {target_code}'}, status=404)
+
+        qs = SelectionRecommendation.objects.filter(target_type=target, is_active=True)
+        if source is not None:
+            rec = qs.filter(source_type=source).first()
+        else:
+            rec = None
+        if rec is None:
+            rec = qs.filter(source_type__isnull=True).first()
+        if rec is None:
+            return Response({'error': 'No recommendation'}, status=404)
+
+        return Response({
+            'id': rec.id,
+            'title': rec.get_title(),
+            'text': rec.get_text(),
+            'source_type_code': rec.source_type.code if rec.source_type else None,
+            'target_type_code': rec.target_type.code if rec.target_type else None,
+        })
+
+
 class DerivationOptionsView(APIView):
     """
     GET /api/configurator/derivation-options/?source_type=<id>&target_type=<id>
@@ -851,6 +900,24 @@ def _get_pa_filter_schema(model_class) -> list[dict]:
         'options': pressures,
     })
 
+    # Момент: без запаса × коэффициент = с запасом (как /selector/pa)
+    fields.append({
+        'param_name': 'torque_without_safety',
+        'model_field': 'torque_without_safety',
+        'label': 'Момент без запаса, Нм',
+        'filter_type': 'gte',
+        'parameter_rule_code': None,
+        'options': [],
+    })
+    fields.append({
+        'param_name': 'safety_factor',
+        'model_field': 'safety_factor',
+        'label': 'Коэффициент запаса',
+        'filter_type': 'gte',
+        'parameter_rule_code': None,
+        'options': [],
+    })
+
     # Вид привода (DA/SR)
     fields.append({
         'param_name': 'actuator_variety_id',
@@ -889,6 +956,34 @@ def _get_pa_filter_schema(model_class) -> list[dict]:
         'filter_type': 'choice',
         'parameter_rule_code': None,
         'options': options.get('manual_override_options', []),
+    })
+
+    # Материал корпуса
+    fields.append({
+        'param_name': 'body_material_id',
+        'model_field': 'body_material_id',
+        'label': 'Материал корпуса',
+        'filter_type': 'choice',
+        'parameter_rule_code': None,
+        'options': options.get('body_material_options', []),
+    })
+
+    # Материал штока
+    fields.append({
+        'param_name': 'shaft_material_id',
+        'model_field': 'shaft_material_id',
+        'label': 'Материал штока',
+        'filter_type': 'choice',
+        'parameter_rule_code': None,
+        'options': options.get('shaft_material_options', []),
+    })
+    fields.append({
+        'param_name': 'shaft_material_specified_id',
+        'model_field': 'shaft_material_specified_id',
+        'label': 'Материал штока (уточн.)',
+        'filter_type': 'choice',
+        'parameter_rule_code': None,
+        'options': options.get('shaft_material_specified_options', []),
     })
 
     # IP

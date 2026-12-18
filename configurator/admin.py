@@ -11,6 +11,7 @@ from configurator.models import (
     ModelFieldSnapshot,
     ParameterCatalog,
     AccessorySlot,
+    SelectionRecommendation,
 )
 
 
@@ -304,6 +305,32 @@ class AccessorySlotAdmin(admin.ModelAdmin):
         }),
         ("Опциональность", {
             "fields": ("group_type",),
+        }),
+        ("Статус", {
+            "fields": ("sorting_order", "is_active"),
+        }),
+    )
+
+
+# ── SelectionRecommendation ──
+
+@admin.register(SelectionRecommendation)
+class SelectionRecommendationAdmin(admin.ModelAdmin):
+    list_display = ("source_type", "target_type", "title", "sorting_order", "is_active")
+    list_filter = ("is_active", "source_type", "target_type")
+    search_fields = ("title", "text", "source_type__code", "target_type__code")
+    list_editable = ("sorting_order", "is_active")
+    autocomplete_fields = ("source_type", "target_type")
+    fieldsets = (
+        (None, {
+            "fields": ("source_type", "target_type"),
+        }),
+        ("Рекомендация (Markdown)", {
+            "fields": ("title", "text"),
+        }),
+        ("Переводы", {
+            "fields": ("title_i18n", "text_i18n"),
+            "description": "ru синхронизируется с title/text; en/cn — вручную.",
         }),
         ("Статус", {
             "fields": ("sorting_order", "is_active"),

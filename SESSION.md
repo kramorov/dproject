@@ -787,3 +787,182 @@ goods/MBOM/КП) как Chief Engineer. Исправлено 6 дефектов;
   constant-правило (или `FilterDefinition.default_value` — отложено).
 - Вход `/selector/complex` перевести с EquipmentType на выбор CompositionGroup
   (согласовано ранее, не сделано).
+
+---
+
+# SESSION — 2026-12-18 (фикс: каскад аксессуаров падал, глушители не находились)
+
+## Причина (2)
+
+`cascade_after_select` падал с `TypeError: Object of type PneumaticConnection is
+not JSON serializable` — легаси DerivationRule копировали **FK-объекты** (без
+суффикса `_id`) в `cascade_params` (JSONField). Правила:
+`pneumatic_connection` → `fitting-thread-pipe.thread_type_id` и
+`pneumatic_connection_thread` → `fitting-{silencer,plug,thread-pipe}.thread_id`.
+Каскад обрывался, поэтому подбор аксессуаров (глушители/фитинги/заглушки/КВ)
+ломался — `/select/` возвращал 500, глушители не находились.
+
+## Сделано
+
+- `configurator/services/cascade.py`: `resolve_derivation_params` теперь
+  отдаёт JSON-safe значения (`_json_safe`: модельный инстанс → `pk`). Защитная
+  сетка от повторения ошибки.
+- Новая команда `manage.py cleanup_legacy_derivation_rules` (идемпотентна):
+  деактивирует 5 легаси copy-правил с полями-объектами (по сигнатуре, не по id).
+  Выполнена на db.sqlite3 — «Deactivated: 5».
+- Корректные правила остались: `*_thread_id` → `thread_id` (#23–26),
+  `pneumatic_connection_thread_id` → `pipe_diameter` (function, #27).
+
+## Проверено
+
+- `python configurator/tests/runtests.py` — 48/48 OK (skipped=1).
+- `manage.py check` — no issues.
+- Смоук: распределитель G-1/4 → слоты + порты; каскад не падает; глушители
+  находятся (`thread_id=8` → total=6, exact=3, compatible=3).
+
+## Ответ (1) — глобальные требования
+
+Отдельные правила писать **не нужно** — они уже сеются автоматически командой
+`seed_global_derivation_rules` из `FilterDefinition.global_key` (21 null-source
+правило `global-><тип>:<параметр>`). Проверено: exd/ip/temp_min/temp_max из
+`global_requirements` доходят до фильтра компонента через
+`resolve_derivation_params(source_type=None, ...)` в `_build_filter_params`.
+
+Нюансы (не блокеры):
+- `exd` в глобале — список id; фильтр даёт exact=0/compatible=N (нет «точного»).
+  **Решено (2026-12-18):** сохраняется `exd_exact_id` + `exd_selection`, см. ниже.
+- `exd=['_none_']` → фильтр игнорировался (= «общепром», всё показывалось).
+  **Решено (2026-12-18):** сентинелы нормализованы в `build_filter_lookup`
+  (`['_none_']` → `__isnull=True`, `['_empty_']` → `__in=[]` — как скалярные)
+  и в PA-пути `_match_exd_for_model_lines`.
+- Правила сеются только для фильтров с `global_key`; при новых каталогах —
+  перезапустить `seed_global_derivation_rules`.
+
+Прочее (2026-12-18, по итогам review):
+- `saveGlobalReqs` — дебаунс 150 мс (Exd эмитит 3 события подряд → один PATCH).
+- Данные: `ClimaticZoneCategory(code='o')` name `'0'` → `'О'` (designation «О4», не «04»).
+- `exd_id_exact` не применяется, если компонент задал свой `exd_id` (guard в `_build_filter_params`).
+
+## Рекомендации по выбору (2026-12-18)
+
+Новая модель `configurator.SelectionRecommendation` (миграция 0027): текстовая
+рекомендация (Markdown + i18n title/text) для пары `source_type → target_type`.
+
+- Admin CRUD: `/api/configurator/admin/selection-recommendations/` (ViewSet +
+  сериализатор + router + Django-admin).
+- Публичный эндпоинт: `GET /api/configurator/recommendation/?source_type=&target_type=`
+  (точное совпадение → глобальная source=null).
+- Фронт CRUD: `/admin/selection-recommendations` (`SelectionRecommendationPage.vue`),
+  пункт меню «Рекомендации по выбору» (ru/en/cn).
+- Попап в сборке: кнопка «💡 Рекомендация» в панели фильтров приёмника
+  (`ComplexSelectionPage`), Markdown рендерится `marked`. Источник ищется как
+  ближайший предок-не-слот (слот — «группа», а не устройство).
+- Сид `manage.py seed_selection_recommendations`: 5 рекомендаций
+  (dv→cg, lsb→cg, dv→fitting, dv→silencer, dv→plug) + слот `lsb-cable-gland` +
+  правило `lsb.cable_gland_thread_id → cable-gland.thread_id` + правило
+  `global.temp_min ≤ -40 → fitting-thread-pipe.pipe_material_id = нерж` (switch).
+- LSB: `LimitSwitchBox.get_cable_gland_holes()`/`cable_gland_thread_id` (M2M-набор
+  отверстий корпуса), для разворота КВ-аксессуаров.
+
+## Exd: точный id + сохранение каскада (2026-12-18)
+
+Заказчик указывает Exd на разной глубине («Exd», «Exia», «Exd IIB», «Ex IIC T5»).
+Теперь `global_requirements` несёт три поля (см. `derivation-rules.md` §17):
+
+- `exd` — список совместимых `ExdOption.id` (фильтр, без изменений).
+- `exd_exact_id` — точный id → пробрасывается в `_build_filter_params` как
+  `exd_id_exact` (hint для разделения exact/compatible).
+- `exd_selection` — `{method_id, method_code, type_id, type_code, group_id,
+  group_code, temp_id, temp_code, description}` для отчёта и условий правил.
+
+Фронт: `ExdFilter.vue` эмитит `update:selection` (+ `update:exactId` уже был);
+`ComplexSelectionPage.vue` сохраняет `exd_exact_id`/`exd_selection` в globalReqs.
+
+Условия правил — только «Общепром / Exd / Exia»:
+- «есть ВЗ» → `global.exd_selection.method_code is_set`;
+- «Exd» → `method_code exact 'd'`; «Exia» → `type_code exact 'ia'`.
+
+## Климат: сохраняем обозначение заказчика (2026-12-18)
+
+Аналог exd. `ClimateFilter` эмитит структуру в `update:temps`, а
+`ComplexSelectionPage` кладёт в `global_requirements.climate_selection`:
+`{zone_id, zone_code, zone_name, placement_id, placement_code, condition_id,
+designation, manual}`. `temp_min`/`temp_max` остаются для фильтра;
+`designation` («УХЛ4») — что указал заказчик. Ручной ввод → `manual: true`,
+`designation: null`. См. `derivation-rules.md` §18.
+
+## Заметки (оставлено как есть, на усмотрение пользователя)
+
+- Дубль-правило #62 (`cable_gland_thread_id` → cable-gland.thread_id, дубль #23) —
+  оставлено (безвредно).
+- #61 (global.exd → dv.exd_id, source_type=dv — мёртвое) — **удалено** (2026-12-18).
+- Константы #66–68 (`thread_inner_outer_id='2'` наружн.) для фитингов/глушителей/
+  заглушек — бизнес-правило, JSON-safe; проверить, всегда ли «наружн.».
+- #29 (exd → pipe_material нерж, switch) — **переведено** на `method_code is_set`
+  (2026-12-18; было мёртвое `not_exact '1'`).
+
+---
+
+# SESSION — 2026-12-18 (доп.: XOR/лейблы/скролл + автоназвание и дедуп сборок)
+
+Канон данных — `db.sqlite3`.
+
+## Баги комплексного подбора (левая панель)
+
+- **`expander.py`**: защита от циклов была через глобальный `seen` — повторные
+  ссылки на один узел из разных веток (ромб, напр. «БКВ со скобой и КВ» дважды)
+  отбрасывались как «цикл». Заменено на снапшот цепочки предков
+  (`ancestors | {cg_node.id}`) — ромбы разворачиваются, истинный цикл режется.
+- **«Группа» → название группы**: `ComponentRequirementSerializer` отдаёт
+  `composition_group_name`; `nodeLabel` использует его (было голое «Группа»).
+- **XOR как radio**: `isXorChild()` + `toggleIncluded()` — при включении варианта
+  остальные братья/сёстры выключаются (статус берётся из ответа PATCH, не хардкод).
+- **Скролл**: `.tree-panel` получила `max-height` + flex, `.tree` — `overflow-y:auto`.
+- **`dv_model_line_item.py`**: `_get_exd_id_options()` — у DirectionValve поле
+  `exd_id` в комплексном подборе имело 0 опций (CUSTOM data source без метода);
+  теперь 27 опций.
+
+## Автоназвание и дедупликация сборок (согласовано)
+
+Решения пользователя: формат названия **B** `{model_code главного} · ASM-{номер}`;
+префикс **ASM**; при закреплении **возвращать существующую** одинаковую сборку +
+предупреждение; главный тип — **явно заданный** (`main_equipment_type`).
+
+- **Модели**: `CompositionGroup.main_equipment_type` (ai_assistant 0023, + data-migr
+  0024: pa-kit→pneumatic-actuator, directional-valve-cable-glands→directional-valve,
+  positioner-kit→pa-posi, Ручной дублер→manual-override); `AssemblyRequirements.fingerprint`
+  (assemblies 0007) + partial unique `UniqueConstraint(fields=[fingerprint],
+  condition=Q(status="fixed"))` (assemblies 0008).
+- **`assemblies/services/identity.py`** (новый): `compute_assembly_fingerprint`
+  (SHA-256 канонического состава: composition_group + global_requirements +
+  по компонентам equipment_type/included/quantity/own_requirements/selected_sku_id/
+  group_type/accessory_meta, вложенные модули инлайн), `get_assembly_main_component`
+  (main_equipment_type → фолбэк первый не-slot), `generate_assembly_name`
+  (через `DocumentNumerator.get_next_code('ASM')`).
+- **`fixate()`**: fingerprint → дедуп среди fixed (только «содержательные» сборки с
+  выбранным SKU; у пустых fingerprint=None — не конфликтует с констрейнтом);
+  на дубле возвращает существующую, текущий draft не фиксируется. Автоназвание
+  присваивается при закреплении.
+- **API**: `POST /fixate/` возвращает `reused:true/false`; при reused удаляет
+  избыточный draft. Сериализатор: `fingerprint`, `main_equipment_type_code`.
+- **Фронт**: `fixateAssembly` — при reused жёлтое предупреждение «…использована
+  существующая #N» + подгрузка существующей; `draftNamePreview` — подсказка
+  `{model_code главного} (черновик)` под полем названия (номер ASM не тратится
+  до закрепления).
+
+## Проверено
+
+- `configurator/tests/runtests.py` — 48 OK; `assemblies/tests/runtests.py` — 27 OK.
+- `manage.py check` чисто; `py_compile` OK; `npm run build` OK.
+- Смоук: одинаковые составы → равный fingerprint; второй fixate вернул первую
+  (reused=True, draft остался); пустые → fingerprint=None, обе фиксируются;
+  `main_equipment_type_code=pneumatic-actuator` в сериализаторе.
+
+## Открытые хвосты (на усмотрение)
+
+- Киты #13 «БКВ со скобой и КВ» и #17 «ФР со скобой» не содержат устройств
+  `lsb`/`fr` (только аксессуары) — main_equipment_type им не ставился; при желании
+  добавить `lsb`/`fr` в equipment_types и проставить main.
+- Нет китов для ЭП (`electric-actuator`/`ea-*`) и «арматура+привод».
+- Ручное имя при закреплении пока перезаписывается автоназванием (пункт «сохранять
+  ручное имя» не сделан).

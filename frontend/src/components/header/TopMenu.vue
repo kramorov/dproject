@@ -90,6 +90,7 @@ const allItems = [
       { to:'/admin/media', label:'menu.mediaLibrary' },
       { to:'/admin/storage-backup', label:'menu.storageBackup' },
       { to:'/admin/configurator-rules', label:'menu.configuratorRules' },
+      { to:'/admin/selection-recommendations', label:'menu.selectionRecommendations' },
       { to:'/admin/permissions', label:'menu.permissions' },
     ]},
     { label:'menu.tools', children:[

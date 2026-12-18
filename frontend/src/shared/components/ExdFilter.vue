@@ -73,7 +73,7 @@ import { useI18n } from '@/shared/i18n'
 
 const { t } = useI18n()
 
-const emit = defineEmits(['update:modelValue', 'update:exactId', 'update:description'])
+const emit = defineEmits(['update:modelValue', 'update:exactId', 'update:description', 'update:selection'])
 
 const SENTINEL_NONE = '_none_'
 const SENTINEL_EMPTY = '_empty_'
@@ -161,15 +161,35 @@ onMounted(async () => {
 
 watch(exdDescription, (v) => emit('update:description', v || ''), { immediate: true })
 
+function currentSelection() {
+  // Структура выбора каскада — сохраняется в global_requirements для отчёта
+  // «что заказано по параметрам» и для условий правил (метод/тип).
+  // method_id: 0 = «общепром», null = «не задано», иначе id реального метода.
+  if (methodId.value == null) return null
+  return {
+    method_id: Number(methodId.value),
+    method_code: selectedMethod.value ? selectedMethod.value.code : null,
+    type_id: typeId.value ? Number(typeId.value) : null,
+    type_code: selectedType.value ? selectedType.value.code : null,
+    group_id: groupId.value ? Number(groupId.value) : null,
+    group_code: selectedGroup.value ? selectedGroup.value.code : null,
+    temp_id: tempId.value ? Number(tempId.value) : null,
+    temp_code: selectedTempClass.value ? selectedTempClass.value.code : null,
+    description: exdDescription.value || null,
+  }
+}
+
 async function fetchCompatible() {
   if (String(methodId.value) === '0') {
     emit('update:modelValue', [SENTINEL_NONE])
     emit('update:exactId', null)
+    emit('update:selection', currentSelection())
     return
   }
   if (methodId.value == null) {
     emit('update:modelValue', [])
     emit('update:exactId', null)
+    emit('update:selection', null)
     return
   }
 
@@ -185,10 +205,12 @@ async function fetchCompatible() {
     const ids = data.ids || []
     emit('update:modelValue', ids.length === 0 ? [SENTINEL_EMPTY] : ids)
     emit('update:exactId', data.exact_id ?? null)
+    emit('update:selection', currentSelection())
   } catch (e) {
     console.error('[ExdFilter] Compatible fetch failed', e)
     emit('update:modelValue', [SENTINEL_EMPTY])
     emit('update:exactId', null)
+    emit('update:selection', currentSelection())
   }
   loading.value = false
 }

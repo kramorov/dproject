@@ -6,6 +6,7 @@ from .equipment_type_parameter import EquipmentTypeParameter
 from .model_field_snapshot import ModelFieldSnapshot
 from .parameter_catalog import ParameterCatalog
 from .accessory_slot import AccessorySlot
+from .selection_recommendation import SelectionRecommendation
 
 __all__ = [
     "DerivationRule",
@@ -17,4 +18,5 @@ __all__ = [
     "ModelFieldSnapshot",
     "ParameterCatalog",
     "AccessorySlot",
+    "SelectionRecommendation",
 ]

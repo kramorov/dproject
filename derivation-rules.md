@@ -427,3 +427,72 @@ null-source правила видны и редактируются как об�
   copy/map/function.
 - Известное ограничение: `exact_count`/`compatible_count` в `apply_filters_and_split` —
   постраничные (в пределах `limit`), а не полные итоги.
+
+---
+
+## 17. Выбор Exd в глобальном фильтре: точный id + сохранение каскада (2026-12-18)
+
+Заказчик может указать Exd на разной глубине: «Exd», «Exia», «Exd IIB»,
+«Ex IIC T5». Поэтому глобальный фильтр — каскад (метод → тип → группа →
+температура, `ExdFilter`), а не плоский селект.
+
+Раньше в `global_requirements` сохранялся только **список совместимых id**
+`exd = [2,4,16,...]`; точный id (`ExdFilter` эмитит `update:exactId`) и сам
+выбор каскада терялись. Из-за этого разделение точное/совместимое всегда давало
+exact=0, а для отчёта «что заказано по параметрам» нечего было сохранить.
+
+Теперь (2026-12-18) `global_requirements` несёт три связанных поля:
+
+- `exd` — список совместимых `ExdOption.id` (фильтр, без изменений).
+- `exd_exact_id` — точный `ExdOption.id` (или null). Пробрасывается в
+  `_build_filter_params` как hint `exd_id_exact` (читается в
+  `apply_filters_and_split` как `{param_name}_exact`) → секция «Точное
+  соответствие» заработает.
+- `exd_selection` — структура каскада для отчёта и условий правил:
+  `{method_id, method_code, type_id, type_code, group_id, group_code, temp_id,
+  temp_code, description}`. `method_id=0` = «общепром», `null` = «не задано»;
+  `method_code`/`type_code` — сигнал для условий правил.
+
+### Условия правил: только «Общепром / Exd / Exia»
+
+Глубже (IIB/IIC/T5) в условиях правил пока не нужно. Сигнал для условий —
+`exd_selection` (грамматика `when` поддерживает вложенные пути через `__`/`.`):
+
+- «есть взрывозащита» (Exd или Exia) →
+  `{"field": "global.exd_selection.method_code", "operator": "is_set"}`;
+- «Exd» → `{"field": "global.exd_selection.method_code", "operator": "exact",
+  "value": "d"}`;
+- «Exia» → `{"field": "global.exd_selection.type_code", "operator": "exact",
+  "value": "ia"}`;
+- «общепром» / «не задано» → `method_code` пуст (is_set=False).
+
+Правило #29 (exd → материал фитинга нерж) переведено на `method_code is_set`
+(было мёртвое `global.exd not_exact '1'` на списке).
+
+---
+
+## 18. Климат: сохраняем обозначение заказчика (2026-12-18)
+
+Аналог exd: заказчик указывает климатическое исполнение («УХЛ4», «У2»), а мы
+транслируем его в `temp_min`/`temp_max` для фильтров. Раньше в
+`global_requirements` сохранялась только плоская строка `climate_designation`
+(и то не стиралась при сбросе).
+
+Теперь `ClimateFilter` эмитит структуру в `update:temps`, а
+`ComplexSelectionPage` складывает её в `global_requirements.climate_selection`:
+
+```json
+{
+  "zone_id": 3, "zone_code": "uhl", "zone_name": "УХЛ",
+  "placement_id": 4, "placement_code": "4",
+  "condition_id": 12,
+  "designation": "УХЛ4",
+  "manual": false
+}
+```
+
+- `temp_min`/`temp_max` — по-прежнему транслированные значения (для фильтра).
+- `climate_selection` — что именно указал заказчик (для отчёта «заказано vs
+  предложено»).
+- Ручной ввод мин/макс → `designation: null, manual: true` (ГОСТ-обозначения нет).
+- `climate_selection = null` → не задано.

@@ -378,16 +378,28 @@ def _match_exd_for_model_lines(search_results: List[Dict], exd_value, exd_exact_
     if exd_value in (None, '', []):
         return search_results
 
-    if exd_value == '_none_':
+    # Нормализация sentinel'ов: приходят и скаляром, и списком (['_none_'] /
+    # ['_empty_']) — из global_requirements.exd (ExdFilter).
+    if isinstance(exd_value, (list, tuple, set)):
+        str_values = {str(v) for v in exd_value}
+        if '_empty_' in str_values:
+            return []
+        ids = [int(v) for v in exd_value if str(v) not in ('_none_', '_empty_')]
+        if ids:
+            compat_ids: set = set(ids)
+            is_common = False
+        elif '_none_' in str_values:
+            compat_ids: set = set()
+            is_common = True
+        else:
+            return search_results
+    elif exd_value == '_none_':
         compat_ids: set = set()
         is_common = True
     elif exd_value == '_empty_':
         return []
     elif isinstance(exd_value, str) and ',' in exd_value:
         compat_ids = {int(v) for v in exd_value.split(',') if v.strip()}
-        is_common = False
-    elif isinstance(exd_value, (list, tuple, set)):
-        compat_ids = {int(v) for v in exd_value}
         is_common = False
     else:
         # Одиночный id (старый селектор): расширяем до совместимых видов.

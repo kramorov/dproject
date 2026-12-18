@@ -24,6 +24,7 @@ from configurator.models import (
     FittingPatternItem,
     ModelFieldSnapshot,
     ParameterCatalog,
+    SelectionRecommendation,
 )
 from .admin_serializers import (
     ParameterRuleSerializer,
@@ -35,6 +36,7 @@ from .admin_serializers import (
     EquipmentTypeSerializer,
     ModelFieldSnapshotSerializer,
     ParameterCatalogSerializer,
+    SelectionRecommendationSerializer,
 )
 
 
@@ -149,3 +151,14 @@ class EquipmentTypeViewSet(viewsets.ModelViewSet):
     required_action = 'edit'
     search_fields = ['code', 'name']
     filterset_fields = ['level', 'is_active']
+
+
+class SelectionRecommendationViewSet(viewsets.ModelViewSet):
+    """CRUD для SelectionRecommendation."""
+    queryset = SelectionRecommendation.objects.select_related('source_type', 'target_type').order_by('sorting_order', 'id')
+    serializer_class = SelectionRecommendationSerializer
+    permission_classes = [SystemObjectPermission]
+    required_object = 'configurator.rules'
+    required_action = 'edit'
+    search_fields = ['title', 'text', 'source_type__code', 'target_type__code']
+    filterset_fields = ['source_type', 'target_type', 'is_active']

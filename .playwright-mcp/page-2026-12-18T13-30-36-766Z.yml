@@ -1,0 +1,1286 @@
+- generic [ref=e3]:
+  - banner [ref=e4]:
+    - link "На главную" [ref=e6] [cursor=pointer]:
+      - /url: /
+    - navigation [ref=e28]:
+      - generic [ref=e29]:
+        - generic [ref=e30]: Каталоги ▾
+        - generic [ref=e32]: Конфигураторы ▾
+        - generic [ref=e34]: ЕТТ ▾
+        - generic [ref=e36]: AI ▾
+        - generic [ref=e38]: Заявки клиентов ▾
+        - generic [ref=e40]: О проекте ▾
+    - generic [ref=e8]:
+      - generic [ref=e9]: Глобальный поиск модели по артикулу
+      - textbox "Глобальный поиск модели по артикулу" [ref=e11]:
+        - /placeholder: Введите артикул…
+    - generic [ref=e12]:
+      - generic [ref=e13] [cursor=pointer]
+      - link "Избранное" [ref=e18] [cursor=pointer]:
+        - /url: /favorites
+    - generic [ref=e21]:
+      - generic [ref=e22]:
+        - button "RU" [ref=e23] [cursor=pointer]
+        - button "EN" [ref=e24] [cursor=pointer]
+        - button "中文" [ref=e25] [cursor=pointer]
+      - link "Вход" [ref=e26] [cursor=pointer]:
+        - /url: /login
+  - main [ref=e27]:
+    - generic [ref=e43]:
+      - navigation [ref=e44]:
+        - list [ref=e45]:
+          - listitem [ref=e46]:
+            - link "Каталог" [ref=e47] [cursor=pointer]:
+              - /url: "#"
+            - text: /
+          - listitem [ref=e48]:
+            - link "Клапаны" [ref=e85] [cursor=pointer]:
+              - /url: "#"
+            - text: /
+          - listitem [ref=e86]:
+            - generic [ref=e87]: Инженерный подбор
+      - generic [ref=e50]:
+        - button "Просмотр по сериям" [ref=e51] [cursor=pointer]
+        - button "Инженерный подбор" [ref=e52] [cursor=pointer]
+        - button "Быстрый подбор" [ref=e53] [cursor=pointer]
+        - button "Мастер подбора" [ref=e54] [cursor=pointer]
+        - button "AI подбор" [ref=e55] [cursor=pointer]
+      - generic [ref=e88]:
+        - generic [ref=e89]: EngineerSelection
+        - heading "Клапаны — инженерный подбор" [level=1] [ref=e91]
+        - textbox "Поиск..." [ref=e93]
+        - generic [ref=e94]:
+          - generic [ref=e95]:
+            - generic [ref=e96]: Фильтры
+            - generic [ref=e98] [cursor=pointer]:
+              - checkbox "Совместимые" [ref=e99]
+              - text: Совместимые
+          - generic [ref=e100]:
+            - generic [ref=e101]:
+              - generic [ref=e102]: Серия
+              - combobox [ref=e103] [cursor=pointer]:
+                - option "Не указано" [selected]
+                - option "RP"
+                - option "SKA"
+                - option "SV-A-P"
+                - option "RPA"
+            - generic [ref=e104]:
+              - generic [ref=e105]: Бренд
+              - combobox [ref=e106] [cursor=pointer]:
+                - option "Не указано" [selected]
+                - option "Artorq"
+                - option "SMARTA"
+                - option "Архимед"
+            - generic [ref=e107]:
+              - generic [ref=e108]: Схема (функция)
+              - combobox [ref=e109] [cursor=pointer]:
+                - option "Не указано" [selected]
+                - option "3/2"
+                - option "5/2"
+                - option "5/2-3/2"
+            - generic [ref=e110]:
+              - generic [ref=e111]: Управление
+              - combobox [ref=e112] [cursor=pointer]:
+                - option "Не указано" [selected]
+                - option "Моностабильный (Возврат пружиной)"
+                - option "Бистабильный (2 катушки)"
+            - generic [ref=e113]:
+              - generic [ref=e114]: IP
+              - combobox [ref=e115] [cursor=pointer]:
+                - option "Не указано" [selected]
+                - option "IP54"
+                - option "IP65"
+                - option "IP66"
+                - option "IP67"
+                - option "IP68"
+                - option "IP69"
+            - generic [ref=e116]:
+              - generic [ref=e117]: Напряжение соленоида
+              - combobox [ref=e118] [cursor=pointer]:
+                - option "Не указано" [selected]
+                - option "220/50"
+                - option "24DC"
+            - generic [ref=e119]:
+              - generic [ref=e120]: Kv не менее, м³/ч
+              - spinbutton [ref=e121]
+            - generic [ref=e122]:
+              - generic [ref=e123]: Материал корпуса
+              - combobox [ref=e124] [cursor=pointer]:
+                - option "Не указано" [selected]
+                - option "Сталь нержавеющая"
+                - option "Алюминий"
+            - generic [ref=e125]:
+              - generic [ref=e126]: Материал соленоида
+              - combobox [ref=e127] [cursor=pointer]:
+                - option "Не указано" [selected]
+                - option "Сталь нержавеющая"
+                - option "Алюминий"
+            - generic [ref=e128]:
+              - generic [ref=e129]: Пневматическое присоединение
+              - combobox [ref=e130] [cursor=pointer]:
+                - option "Не указано" [selected]
+                - option "Трубный монтаж"
+                - option "Namur-1 (G1/4-G1/8)"
+                - option "Namur-2 (G1/2-G3/8)"
+            - generic [ref=e131]:
+              - generic [ref=e132]: Резьба присоединения
+              - combobox [ref=e133] [cursor=pointer]:
+                - option "Не указано" [selected]
+                - option "NPT 1/4\""
+                - option "G 1/4\""
+                - option "G 1/2\""
+          - generic [ref=e134]:
+            - generic [ref=e136]:
+              - generic [ref=e137]: Взрывозащита
+              - textbox "...или введите код взрывозащиты" [ref=e138]
+              - generic [ref=e139]:
+                - generic [ref=e140]:
+                  - generic [ref=e141]: Ex
+                  - combobox [ref=e142]:
+                    - option "Все" [selected]
+                    - option "Общепром."
+                    - option "Ex d"
+                    - option "Ex i"
+                    - option "Ex t"
+                    - option "Ex e"
+                    - option "Ex m"
+                    - option "Ex p"
+                    - option "Ex q"
+                    - option "Ex o"
+                    - option "Ex n"
+                    - option "Ex s"
+                - generic [ref=e143]:
+                  - generic [ref=e144]: Тип
+                  - combobox [disabled] [ref=e145]:
+                    - option "Тип" [selected]
+                - generic [ref=e146]:
+                  - generic [ref=e147]: Группа
+                  - combobox [disabled] [ref=e148]:
+                    - option "Группа" [selected]
+                    - option "IIA"
+                    - option "IIB"
+                    - option "IIC"
+                    - option "IIIA"
+                    - option "IIIB"
+                    - option "IIIC"
+                - generic [ref=e149]:
+                  - generic [ref=e150]: T°
+                  - combobox [disabled] [ref=e151]:
+                    - option "T-класс" [selected]
+                    - option "T1"
+                    - option "T2"
+                    - option "T3"
+                    - option "T4"
+                    - option "T5"
+                    - option "T6"
+                    - option "T85"
+                    - option "T95"
+                    - option "T100"
+              - generic [ref=e152]:
+                - generic [ref=e153]: Описание
+                - generic [ref=e154]: Не указан класс взрывозащиты
+            - generic [ref=e156]:
+              - generic [ref=e157]: Температура
+              - textbox "...или введите климатическое исполнение" [ref=e158]
+              - generic [ref=e159]:
+                - generic [ref=e160]:
+                  - generic [ref=e161]: Зона
+                  - combobox [ref=e162]:
+                    - option "—" [selected]
+                    - option "У"
+                    - option "ХЛ"
+                    - option "УХЛ"
+                    - option "О"
+                    - option "В"
+                    - option "ОМ"
+                    - option "М"
+                    - option "УТ"
+                    - option "ТМ"
+                    - option "ТС"
+                    - option "ТВ"
+                    - option "Т"
+                - generic [ref=e163]:
+                  - generic [ref=e164]: Разм.
+                  - combobox [ref=e165]:
+                    - option "—" [selected]
+                    - option "1"
+                    - option "2"
+                    - option "3"
+                    - option "4"
+                    - option "5"
+                - generic [ref=e166]:
+                  - generic [ref=e167]: t мин
+                  - spinbutton [ref=e168]
+                - generic [ref=e169]:
+                  - generic [ref=e170]: t макс
+                  - spinbutton [ref=e171]
+              - generic [ref=e172]:
+                - generic [ref=e173]: Описание
+                - generic [ref=e174]: Не указано климатическое исполнение
+        - main [ref=e175]:
+          - generic [ref=e176]:
+            - generic [ref=e177]: SelectionResultGrid
+            - generic [ref=e178]: "Найдено: 112"
+            - generic [ref=e180]:
+              - generic [ref=e181] [cursor=pointer]:
+                - img "RP1452NA.220AC" [ref=e183]
+                - generic [ref=e184]:
+                  - generic [ref=e185]:
+                    - generic [ref=e186]: RP1452NA.220AC
+                    - generic [ref=e187]: "Соленоидный клапан Artorq 5/2 С пилотным управлением (Непрямого действия) Золотниковый; Напр: 220/50В, Темп. -10..60°С; Общепромышленное; IP65"
+                  - generic [ref=e188]:
+                    - generic [ref=e189]:
+                      - generic [ref=e190]: Управление
+                      - generic [ref=e191]: Моностабильный (Возврат пружиной)
+                    - generic [ref=e192]:
+                      - generic [ref=e193]: Функция
+                      - generic [ref=e194]: 5/2
+                    - generic [ref=e195]:
+                      - generic [ref=e196]: Напряжение
+                      - generic [ref=e197]: 220/50
+                    - generic [ref=e198]:
+                      - generic [ref=e199]: Давление мин/макс, бар
+                      - generic [ref=e200]: 1.50..10.00
+                    - generic [ref=e201]:
+                      - generic [ref=e202]: Корпус
+                      - generic [ref=e203]: Алюминий
+                    - generic [ref=e204]:
+                      - generic [ref=e205]: Соленоид
+                      - generic [ref=e206]: Алюминий
+                    - generic [ref=e207]:
+                      - generic [ref=e208]: Исполнение
+                      - generic [ref=e209]: Общепромышленное
+                    - generic [ref=e210]:
+                      - generic [ref=e211]: Температура
+                      - generic [ref=e212]: "-10..60"
+                    - generic [ref=e213]:
+                      - generic [ref=e214]: IP
+                      - generic [ref=e215]: IP65
+                    - generic [ref=e216]:
+                      - generic [ref=e217]: Пневмоподключение
+                      - generic [ref=e218]: Namur-1 (G1/4-G1/8)
+                    - generic [ref=e219]:
+                      - generic [ref=e220]: Резьба
+                      - generic [ref=e221]: G 1/4"
+                - generic [ref=e222]:
+                  - generic [ref=e223]:
+                    - generic [ref=e224]: 1 276
+                    - generic [ref=e225]: ₽
+                  - button "В корзину" [ref=e226]
+                  - button "В избранное" [ref=e227]
+              - generic [ref=e228] [cursor=pointer]:
+                - img "SV-A-P321-FG12P2-T40-C3H-24VDC-Exia" [ref=e230]
+                - generic [ref=e231]:
+                  - generic [ref=e232]:
+                    - generic [ref=e233]: SV-A-P321-FG12P2-T40-C3H-24VDC-Exia
+                    - generic [ref=e234]: "Соленоидный клапан SMARTA 3/2 С пилотным управлением (Непрямого действия) Золотниковый; Напр: 24DCВ, Темп. -40..60°С; Ex ia IIC T6 Ga X; IP66"
+                  - generic [ref=e235]:
+                    - generic [ref=e236]:
+                      - generic [ref=e237]: Управление
+                      - generic [ref=e238]: Моностабильный (Возврат пружиной)
+                    - generic [ref=e239]:
+                      - generic [ref=e240]: Функция
+                      - generic [ref=e241]: 3/2
+                    - generic [ref=e242]:
+                      - generic [ref=e243]: Напряжение
+                      - generic [ref=e244]: 24DC
+                    - generic [ref=e245]:
+                      - generic [ref=e246]: Давление мин/макс, бар
+                      - generic [ref=e247]: 1.50..8.00
+                    - generic [ref=e248]:
+                      - generic [ref=e249]: Корпус
+                      - generic [ref=e250]: Алюминий
+                    - generic [ref=e251]:
+                      - generic [ref=e252]: Соленоид
+                      - generic [ref=e253]: Алюминий
+                    - generic [ref=e254]:
+                      - generic [ref=e255]: Исполнение
+                      - generic [ref=e256]: Ex ia
+                    - generic [ref=e257]:
+                      - generic [ref=e258]: Температура
+                      - generic [ref=e259]: "-40..60"
+                    - generic [ref=e260]:
+                      - generic [ref=e261]: IP
+                      - generic [ref=e262]: IP66
+                    - generic [ref=e263]:
+                      - generic [ref=e264]: Пневмоподключение
+                      - generic [ref=e265]: Namur-2 (G1/2-G3/8)
+                    - generic [ref=e266]:
+                      - generic [ref=e267]: Резьба
+                      - generic [ref=e268]: G 1/2"
+                - generic [ref=e269]:
+                  - generic [ref=e270]: Цена по запросу
+                  - button "В корзину" [ref=e272]
+                  - button "В избранное" [ref=e273]
+              - generic [ref=e274] [cursor=pointer]:
+                - img "SV-A-P321-FG12P2-T53-C3H-24VDC-Exia" [ref=e276]
+                - generic [ref=e277]:
+                  - generic [ref=e278]:
+                    - generic [ref=e279]: SV-A-P321-FG12P2-T53-C3H-24VDC-Exia
+                    - generic [ref=e280]: "Соленоидный клапан SMARTA 3/2 С пилотным управлением (Непрямого действия) Золотниковый; Напр: 24DCВ, Темп. -53..60°С; Ex ia IIC T6 Ga X; IP66"
+                  - generic [ref=e281]:
+                    - generic [ref=e282]:
+                      - generic [ref=e283]: Управление
+                      - generic [ref=e284]: Моностабильный (Возврат пружиной)
+                    - generic [ref=e285]:
+                      - generic [ref=e286]: Функция
+                      - generic [ref=e287]: 3/2
+                    - generic [ref=e288]:
+                      - generic [ref=e289]: Напряжение
+                      - generic [ref=e290]: 24DC
+                    - generic [ref=e291]:
+                      - generic [ref=e292]: Давление мин/макс, бар
+                      - generic [ref=e293]: 1.50..8.00
+                    - generic [ref=e294]:
+                      - generic [ref=e295]: Корпус
+                      - generic [ref=e296]: Алюминий
+                    - generic [ref=e297]:
+                      - generic [ref=e298]: Соленоид
+                      - generic [ref=e299]: Алюминий
+                    - generic [ref=e300]:
+                      - generic [ref=e301]: Исполнение
+                      - generic [ref=e302]: Ex ia
+                    - generic [ref=e303]:
+                      - generic [ref=e304]: Температура
+                      - generic [ref=e305]: "-53..60"
+                    - generic [ref=e306]:
+                      - generic [ref=e307]: IP
+                      - generic [ref=e308]: IP66
+                    - generic [ref=e309]:
+                      - generic [ref=e310]: Пневмоподключение
+                      - generic [ref=e311]: Namur-2 (G1/2-G3/8)
+                    - generic [ref=e312]:
+                      - generic [ref=e313]: Резьба
+                      - generic [ref=e314]: G 1/2"
+                - generic [ref=e315]:
+                  - generic [ref=e316]: Цена по запросу
+                  - button "В корзину" [ref=e318]
+                  - button "В избранное" [ref=e319]
+              - generic [ref=e320] [cursor=pointer]:
+                - img "SV-A-P321-FG14P2-T40-C3H-24VDC-Exia" [ref=e322]
+                - generic [ref=e323]:
+                  - generic [ref=e324]:
+                    - generic [ref=e325]: SV-A-P321-FG14P2-T40-C3H-24VDC-Exia
+                    - generic [ref=e326]: "Соленоидный клапан SMARTA 3/2 С пилотным управлением (Непрямого действия) Золотниковый; Напр: 24DCВ, Темп. -40..60°С; Ex ia IIC T6 Ga X; IP66"
+                  - generic [ref=e327]:
+                    - generic [ref=e328]:
+                      - generic [ref=e329]: Управление
+                      - generic [ref=e330]: Моностабильный (Возврат пружиной)
+                    - generic [ref=e331]:
+                      - generic [ref=e332]: Функция
+                      - generic [ref=e333]: 3/2
+                    - generic [ref=e334]:
+                      - generic [ref=e335]: Напряжение
+                      - generic [ref=e336]: 24DC
+                    - generic [ref=e337]:
+                      - generic [ref=e338]: Давление мин/макс, бар
+                      - generic [ref=e339]: 1.50..8.00
+                    - generic [ref=e340]:
+                      - generic [ref=e341]: Корпус
+                      - generic [ref=e342]: Алюминий
+                    - generic [ref=e343]:
+                      - generic [ref=e344]: Соленоид
+                      - generic [ref=e345]: Алюминий
+                    - generic [ref=e346]:
+                      - generic [ref=e347]: Исполнение
+                      - generic [ref=e348]: Ex ia
+                    - generic [ref=e349]:
+                      - generic [ref=e350]: Температура
+                      - generic [ref=e351]: "-40..60"
+                    - generic [ref=e352]:
+                      - generic [ref=e353]: IP
+                      - generic [ref=e354]: IP66
+                    - generic [ref=e355]:
+                      - generic [ref=e356]: Пневмоподключение
+                      - generic [ref=e357]: Namur-1 (G1/4-G1/8)
+                    - generic [ref=e358]:
+                      - generic [ref=e359]: Резьба
+                      - generic [ref=e360]: G 1/4"
+                - generic [ref=e361]:
+                  - generic [ref=e362]: Цена по запросу
+                  - button "В корзину" [ref=e364]
+                  - button "В избранное" [ref=e365]
+              - generic [ref=e366] [cursor=pointer]:
+                - img "SV-A-P321-FG14P2-T53-C3H-24VDC-Exia" [ref=e368]
+                - generic [ref=e369]:
+                  - generic [ref=e370]:
+                    - generic [ref=e371]: SV-A-P321-FG14P2-T53-C3H-24VDC-Exia
+                    - generic [ref=e372]: "Соленоидный клапан SMARTA 3/2 С пилотным управлением (Непрямого действия) Золотниковый; Напр: 24DCВ, Темп. -53..60°С; Ex ia IIC T6 Ga X; IP66"
+                  - generic [ref=e373]:
+                    - generic [ref=e374]:
+                      - generic [ref=e375]: Управление
+                      - generic [ref=e376]: Моностабильный (Возврат пружиной)
+                    - generic [ref=e377]:
+                      - generic [ref=e378]: Функция
+                      - generic [ref=e379]: 3/2
+                    - generic [ref=e380]:
+                      - generic [ref=e381]: Напряжение
+                      - generic [ref=e382]: 24DC
+                    - generic [ref=e383]:
+                      - generic [ref=e384]: Давление мин/макс, бар
+                      - generic [ref=e385]: 1.50..8.00
+                    - generic [ref=e386]:
+                      - generic [ref=e387]: Корпус
+                      - generic [ref=e388]: Алюминий
+                    - generic [ref=e389]:
+                      - generic [ref=e390]: Соленоид
+                      - generic [ref=e391]: Алюминий
+                    - generic [ref=e392]:
+                      - generic [ref=e393]: Исполнение
+                      - generic [ref=e394]: Ex ia
+                    - generic [ref=e395]:
+                      - generic [ref=e396]: Температура
+                      - generic [ref=e397]: "-53..60"
+                    - generic [ref=e398]:
+                      - generic [ref=e399]: IP
+                      - generic [ref=e400]: IP66
+                    - generic [ref=e401]:
+                      - generic [ref=e402]: Пневмоподключение
+                      - generic [ref=e403]: Namur-1 (G1/4-G1/8)
+                    - generic [ref=e404]:
+                      - generic [ref=e405]: Резьба
+                      - generic [ref=e406]: G 1/4"
+                - generic [ref=e407]:
+                  - generic [ref=e408]: Цена по запросу
+                  - button "В корзину" [ref=e410]
+                  - button "В избранное" [ref=e411]
+              - generic [ref=e412] [cursor=pointer]:
+                - img "SV-A-P321-PG12P2-T40-C3H-24VDC-Exia" [ref=e414]
+                - generic [ref=e415]:
+                  - generic [ref=e416]:
+                    - generic [ref=e417]: SV-A-P321-PG12P2-T40-C3H-24VDC-Exia
+                    - generic [ref=e418]: "Соленоидный клапан SMARTA 3/2 С пилотным управлением (Непрямого действия) Золотниковый; Напр: 24DCВ, Темп. -40..60°С; Ex ia IIC T6 Ga X; IP66"
+                  - generic [ref=e419]:
+                    - generic [ref=e420]:
+                      - generic [ref=e421]: Управление
+                      - generic [ref=e422]: Моностабильный (Возврат пружиной)
+                    - generic [ref=e423]:
+                      - generic [ref=e424]: Функция
+                      - generic [ref=e425]: 3/2
+                    - generic [ref=e426]:
+                      - generic [ref=e427]: Напряжение
+                      - generic [ref=e428]: 24DC
+                    - generic [ref=e429]:
+                      - generic [ref=e430]: Давление мин/макс, бар
+                      - generic [ref=e431]: 1.50..8.00
+                    - generic [ref=e432]:
+                      - generic [ref=e433]: Корпус
+                      - generic [ref=e434]: Алюминий
+                    - generic [ref=e435]:
+                      - generic [ref=e436]: Соленоид
+                      - generic [ref=e437]: Алюминий
+                    - generic [ref=e438]:
+                      - generic [ref=e439]: Исполнение
+                      - generic [ref=e440]: Ex ia
+                    - generic [ref=e441]:
+                      - generic [ref=e442]: Температура
+                      - generic [ref=e443]: "-40..60"
+                    - generic [ref=e444]:
+                      - generic [ref=e445]: IP
+                      - generic [ref=e446]: IP66
+                    - generic [ref=e447]:
+                      - generic [ref=e448]: Пневмоподключение
+                      - generic [ref=e449]: Трубный монтаж
+                    - generic [ref=e450]:
+                      - generic [ref=e451]: Резьба
+                      - generic [ref=e452]: G 1/2"
+                - generic [ref=e453]:
+                  - generic [ref=e454]: Цена по запросу
+                  - button "В корзину" [ref=e456]
+                  - button "В избранное" [ref=e457]
+              - generic [ref=e458] [cursor=pointer]:
+                - img "SV-A-P321-PG12P2-T53-C3H-24VDC-Exia" [ref=e460]
+                - generic [ref=e461]:
+                  - generic [ref=e462]:
+                    - generic [ref=e463]: SV-A-P321-PG12P2-T53-C3H-24VDC-Exia
+                    - generic [ref=e464]: "Соленоидный клапан SMARTA 3/2 С пилотным управлением (Непрямого действия) Золотниковый; Напр: 24DCВ, Темп. -53..60°С; Ex ia IIC T6 Ga X; IP66"
+                  - generic [ref=e465]:
+                    - generic [ref=e466]:
+                      - generic [ref=e467]: Управление
+                      - generic [ref=e468]: Моностабильный (Возврат пружиной)
+                    - generic [ref=e469]:
+                      - generic [ref=e470]: Функция
+                      - generic [ref=e471]: 3/2
+                    - generic [ref=e472]:
+                      - generic [ref=e473]: Напряжение
+                      - generic [ref=e474]: 24DC
+                    - generic [ref=e475]:
+                      - generic [ref=e476]: Давление мин/макс, бар
+                      - generic [ref=e477]: 1.50..8.00
+                    - generic [ref=e478]:
+                      - generic [ref=e479]: Корпус
+                      - generic [ref=e480]: Алюминий
+                    - generic [ref=e481]:
+                      - generic [ref=e482]: Соленоид
+                      - generic [ref=e483]: Алюминий
+                    - generic [ref=e484]:
+                      - generic [ref=e485]: Исполнение
+                      - generic [ref=e486]: Ex ia
+                    - generic [ref=e487]:
+                      - generic [ref=e488]: Температура
+                      - generic [ref=e489]: "-53..60"
+                    - generic [ref=e490]:
+                      - generic [ref=e491]: IP
+                      - generic [ref=e492]: IP66
+                    - generic [ref=e493]:
+                      - generic [ref=e494]: Пневмоподключение
+                      - generic [ref=e495]: Трубный монтаж
+                    - generic [ref=e496]:
+                      - generic [ref=e497]: Резьба
+                      - generic [ref=e498]: G 1/2"
+                - generic [ref=e499]:
+                  - generic [ref=e500]: Цена по запросу
+                  - button "В корзину" [ref=e502]
+                  - button "В избранное" [ref=e503]
+              - generic [ref=e504] [cursor=pointer]:
+                - img "SV-A-P321-PG14P2-T40-C3H-24VDC-Exia" [ref=e506]
+                - generic [ref=e507]:
+                  - generic [ref=e508]:
+                    - generic [ref=e509]: SV-A-P321-PG14P2-T40-C3H-24VDC-Exia
+                    - generic [ref=e510]: "Соленоидный клапан SMARTA 3/2 С пилотным управлением (Непрямого действия) Золотниковый; Напр: 24DCВ, Темп. -40..60°С; Ex ia IIC T6 Ga X; IP66"
+                  - generic [ref=e511]:
+                    - generic [ref=e512]:
+                      - generic [ref=e513]: Управление
+                      - generic [ref=e514]: Моностабильный (Возврат пружиной)
+                    - generic [ref=e515]:
+                      - generic [ref=e516]: Функция
+                      - generic [ref=e517]: 3/2
+                    - generic [ref=e518]:
+                      - generic [ref=e519]: Напряжение
+                      - generic [ref=e520]: 24DC
+                    - generic [ref=e521]:
+                      - generic [ref=e522]: Давление мин/макс, бар
+                      - generic [ref=e523]: 1.50..8.00
+                    - generic [ref=e524]:
+                      - generic [ref=e525]: Корпус
+                      - generic [ref=e526]: Алюминий
+                    - generic [ref=e527]:
+                      - generic [ref=e528]: Соленоид
+                      - generic [ref=e529]: Алюминий
+                    - generic [ref=e530]:
+                      - generic [ref=e531]: Исполнение
+                      - generic [ref=e532]: Ex ia
+                    - generic [ref=e533]:
+                      - generic [ref=e534]: Температура
+                      - generic [ref=e535]: "-40..60"
+                    - generic [ref=e536]:
+                      - generic [ref=e537]: IP
+                      - generic [ref=e538]: IP66
+                    - generic [ref=e539]:
+                      - generic [ref=e540]: Пневмоподключение
+                      - generic [ref=e541]: Трубный монтаж
+                    - generic [ref=e542]:
+                      - generic [ref=e543]: Резьба
+                      - generic [ref=e544]: G 1/4"
+                - generic [ref=e545]:
+                  - generic [ref=e546]: Цена по запросу
+                  - button "В корзину" [ref=e548]
+                  - button "В избранное" [ref=e549]
+              - generic [ref=e550] [cursor=pointer]:
+                - img "SV-A-P321-PG14P2-T53-C3H-24VDC-Exia" [ref=e552]
+                - generic [ref=e553]:
+                  - generic [ref=e554]:
+                    - generic [ref=e555]: SV-A-P321-PG14P2-T53-C3H-24VDC-Exia
+                    - generic [ref=e556]: "Соленоидный клапан SMARTA 3/2 С пилотным управлением (Непрямого действия) Золотниковый; Напр: 24DCВ, Темп. -53..60°С; Ex ia IIC T6 Ga X; IP66"
+                  - generic [ref=e557]:
+                    - generic [ref=e558]:
+                      - generic [ref=e559]: Управление
+                      - generic [ref=e560]: Моностабильный (Возврат пружиной)
+                    - generic [ref=e561]:
+                      - generic [ref=e562]: Функция
+                      - generic [ref=e563]: 3/2
+                    - generic [ref=e564]:
+                      - generic [ref=e565]: Напряжение
+                      - generic [ref=e566]: 24DC
+                    - generic [ref=e567]:
+                      - generic [ref=e568]: Давление мин/макс, бар
+                      - generic [ref=e569]: 1.50..8.00
+                    - generic [ref=e570]:
+                      - generic [ref=e571]: Корпус
+                      - generic [ref=e572]: Алюминий
+                    - generic [ref=e573]:
+                      - generic [ref=e574]: Соленоид
+                      - generic [ref=e575]: Алюминий
+                    - generic [ref=e576]:
+                      - generic [ref=e577]: Исполнение
+                      - generic [ref=e578]: Ex ia
+                    - generic [ref=e579]:
+                      - generic [ref=e580]: Температура
+                      - generic [ref=e581]: "-53..60"
+                    - generic [ref=e582]:
+                      - generic [ref=e583]: IP
+                      - generic [ref=e584]: IP66
+                    - generic [ref=e585]:
+                      - generic [ref=e586]: Пневмоподключение
+                      - generic [ref=e587]: Трубный монтаж
+                    - generic [ref=e588]:
+                      - generic [ref=e589]: Резьба
+                      - generic [ref=e590]: G 1/4"
+                - generic [ref=e591]:
+                  - generic [ref=e592]: Цена по запросу
+                  - button "В корзину" [ref=e594]
+                  - button "В избранное" [ref=e595]
+              - generic [ref=e596] [cursor=pointer]:
+                - img "SV-A-P521-FG12P2-T40-C3H-24VDC-Exia" [ref=e598]
+                - generic [ref=e599]:
+                  - generic [ref=e600]:
+                    - generic [ref=e601]: SV-A-P521-FG12P2-T40-C3H-24VDC-Exia
+                    - generic [ref=e602]: "Соленоидный клапан SMARTA 5/2 С пилотным управлением (Непрямого действия) Золотниковый; Напр: 24DCВ, Темп. -40..60°С; Ex ia IIC T6 Ga X; IP66"
+                  - generic [ref=e603]:
+                    - generic [ref=e604]:
+                      - generic [ref=e605]: Управление
+                      - generic [ref=e606]: Моностабильный (Возврат пружиной)
+                    - generic [ref=e607]:
+                      - generic [ref=e608]: Функция
+                      - generic [ref=e609]: 5/2
+                    - generic [ref=e610]:
+                      - generic [ref=e611]: Напряжение
+                      - generic [ref=e612]: 24DC
+                    - generic [ref=e613]:
+                      - generic [ref=e614]: Давление мин/макс, бар
+                      - generic [ref=e615]: 1.50..8.00
+                    - generic [ref=e616]:
+                      - generic [ref=e617]: Корпус
+                      - generic [ref=e618]: Алюминий
+                    - generic [ref=e619]:
+                      - generic [ref=e620]: Соленоид
+                      - generic [ref=e621]: Алюминий
+                    - generic [ref=e622]:
+                      - generic [ref=e623]: Исполнение
+                      - generic [ref=e624]: Ex ia
+                    - generic [ref=e625]:
+                      - generic [ref=e626]: Температура
+                      - generic [ref=e627]: "-40..60"
+                    - generic [ref=e628]:
+                      - generic [ref=e629]: IP
+                      - generic [ref=e630]: IP66
+                    - generic [ref=e631]:
+                      - generic [ref=e632]: Пневмоподключение
+                      - generic [ref=e633]: Namur-2 (G1/2-G3/8)
+                    - generic [ref=e634]:
+                      - generic [ref=e635]: Резьба
+                      - generic [ref=e636]: G 1/2"
+                - generic [ref=e637]:
+                  - generic [ref=e638]: Цена по запросу
+                  - button "В корзину" [ref=e640]
+                  - button "В избранное" [ref=e641]
+              - generic [ref=e642] [cursor=pointer]:
+                - img "SV-A-P521-FG12P2-T53-C3H-24VDC-Exia" [ref=e644]
+                - generic [ref=e645]:
+                  - generic [ref=e646]:
+                    - generic [ref=e647]: SV-A-P521-FG12P2-T53-C3H-24VDC-Exia
+                    - generic [ref=e648]: "Соленоидный клапан SMARTA 5/2 С пилотным управлением (Непрямого действия) Золотниковый; Напр: 24DCВ, Темп. -53..60°С; Ex ia IIC T6 Ga X; IP66"
+                  - generic [ref=e649]:
+                    - generic [ref=e650]:
+                      - generic [ref=e651]: Управление
+                      - generic [ref=e652]: Моностабильный (Возврат пружиной)
+                    - generic [ref=e653]:
+                      - generic [ref=e654]: Функция
+                      - generic [ref=e655]: 5/2
+                    - generic [ref=e656]:
+                      - generic [ref=e657]: Напряжение
+                      - generic [ref=e658]: 24DC
+                    - generic [ref=e659]:
+                      - generic [ref=e660]: Давление мин/макс, бар
+                      - generic [ref=e661]: 1.50..8.00
+                    - generic [ref=e662]:
+                      - generic [ref=e663]: Корпус
+                      - generic [ref=e664]: Алюминий
+                    - generic [ref=e665]:
+                      - generic [ref=e666]: Соленоид
+                      - generic [ref=e667]: Алюминий
+                    - generic [ref=e668]:
+                      - generic [ref=e669]: Исполнение
+                      - generic [ref=e670]: Ex ia
+                    - generic [ref=e671]:
+                      - generic [ref=e672]: Температура
+                      - generic [ref=e673]: "-53..60"
+                    - generic [ref=e674]:
+                      - generic [ref=e675]: IP
+                      - generic [ref=e676]: IP66
+                    - generic [ref=e677]:
+                      - generic [ref=e678]: Пневмоподключение
+                      - generic [ref=e679]: Namur-2 (G1/2-G3/8)
+                    - generic [ref=e680]:
+                      - generic [ref=e681]: Резьба
+                      - generic [ref=e682]: G 1/2"
+                - generic [ref=e683]:
+                  - generic [ref=e684]: Цена по запросу
+                  - button "В корзину" [ref=e686]
+                  - button "В избранное" [ref=e687]
+              - generic [ref=e688] [cursor=pointer]:
+                - img "SV-A-P521-FG14P2-T40-C3H-24VDC-Exia" [ref=e690]
+                - generic [ref=e691]:
+                  - generic [ref=e692]:
+                    - generic [ref=e693]: SV-A-P521-FG14P2-T40-C3H-24VDC-Exia
+                    - generic [ref=e694]: "Соленоидный клапан SMARTA 5/2 С пилотным управлением (Непрямого действия) Золотниковый; Напр: 24DCВ, Темп. -40..60°С; Ex ia IIC T6 Ga X; IP66"
+                  - generic [ref=e695]:
+                    - generic [ref=e696]:
+                      - generic [ref=e697]: Управление
+                      - generic [ref=e698]: Моностабильный (Возврат пружиной)
+                    - generic [ref=e699]:
+                      - generic [ref=e700]: Функция
+                      - generic [ref=e701]: 5/2
+                    - generic [ref=e702]:
+                      - generic [ref=e703]: Напряжение
+                      - generic [ref=e704]: 24DC
+                    - generic [ref=e705]:
+                      - generic [ref=e706]: Давление мин/макс, бар
+                      - generic [ref=e707]: 1.50..8.00
+                    - generic [ref=e708]:
+                      - generic [ref=e709]: Корпус
+                      - generic [ref=e710]: Алюминий
+                    - generic [ref=e711]:
+                      - generic [ref=e712]: Соленоид
+                      - generic [ref=e713]: Алюминий
+                    - generic [ref=e714]:
+                      - generic [ref=e715]: Исполнение
+                      - generic [ref=e716]: Ex ia
+                    - generic [ref=e717]:
+                      - generic [ref=e718]: Температура
+                      - generic [ref=e719]: "-40..60"
+                    - generic [ref=e720]:
+                      - generic [ref=e721]: IP
+                      - generic [ref=e722]: IP66
+                    - generic [ref=e723]:
+                      - generic [ref=e724]: Пневмоподключение
+                      - generic [ref=e725]: Namur-1 (G1/4-G1/8)
+                    - generic [ref=e726]:
+                      - generic [ref=e727]: Резьба
+                      - generic [ref=e728]: G 1/4"
+                - generic [ref=e729]:
+                  - generic [ref=e730]: Цена по запросу
+                  - button "В корзину" [ref=e732]
+                  - button "В избранное" [ref=e733]
+              - generic [ref=e734] [cursor=pointer]:
+                - img "SV-A-P521-FG14P2-T53-C3H-24VDC-Exia" [ref=e736]
+                - generic [ref=e737]:
+                  - generic [ref=e738]:
+                    - generic [ref=e739]: SV-A-P521-FG14P2-T53-C3H-24VDC-Exia
+                    - generic [ref=e740]: "Соленоидный клапан SMARTA 5/2 С пилотным управлением (Непрямого действия) Золотниковый; Напр: 24DCВ, Темп. -53..60°С; Ex ia IIC T6 Ga X; IP66"
+                  - generic [ref=e741]:
+                    - generic [ref=e742]:
+                      - generic [ref=e743]: Управление
+                      - generic [ref=e744]: Моностабильный (Возврат пружиной)
+                    - generic [ref=e745]:
+                      - generic [ref=e746]: Функция
+                      - generic [ref=e747]: 5/2
+                    - generic [ref=e748]:
+                      - generic [ref=e749]: Напряжение
+                      - generic [ref=e750]: 24DC
+                    - generic [ref=e751]:
+                      - generic [ref=e752]: Давление мин/макс, бар
+                      - generic [ref=e753]: 1.50..8.00
+                    - generic [ref=e754]:
+                      - generic [ref=e755]: Корпус
+                      - generic [ref=e756]: Алюминий
+                    - generic [ref=e757]:
+                      - generic [ref=e758]: Соленоид
+                      - generic [ref=e759]: Алюминий
+                    - generic [ref=e760]:
+                      - generic [ref=e761]: Исполнение
+                      - generic [ref=e762]: Ex ia
+                    - generic [ref=e763]:
+                      - generic [ref=e764]: Температура
+                      - generic [ref=e765]: "-53..60"
+                    - generic [ref=e766]:
+                      - generic [ref=e767]: IP
+                      - generic [ref=e768]: IP66
+                    - generic [ref=e769]:
+                      - generic [ref=e770]: Пневмоподключение
+                      - generic [ref=e771]: Namur-1 (G1/4-G1/8)
+                    - generic [ref=e772]:
+                      - generic [ref=e773]: Резьба
+                      - generic [ref=e774]: G 1/4"
+                - generic [ref=e775]:
+                  - generic [ref=e776]: Цена по запросу
+                  - button "В корзину" [ref=e778]
+                  - button "В избранное" [ref=e779]
+              - generic [ref=e780] [cursor=pointer]:
+                - img "SV-A-P521-PG12P2-T40-C3H-24VDC-Exia" [ref=e782]
+                - generic [ref=e783]:
+                  - generic [ref=e784]:
+                    - generic [ref=e785]: SV-A-P521-PG12P2-T40-C3H-24VDC-Exia
+                    - generic [ref=e786]: "Соленоидный клапан SMARTA 5/2 С пилотным управлением (Непрямого действия) Золотниковый; Напр: 24DCВ, Темп. -40..60°С; Ex ia IIC T6 Ga X; IP66"
+                  - generic [ref=e787]:
+                    - generic [ref=e788]:
+                      - generic [ref=e789]: Управление
+                      - generic [ref=e790]: Моностабильный (Возврат пружиной)
+                    - generic [ref=e791]:
+                      - generic [ref=e792]: Функция
+                      - generic [ref=e793]: 5/2
+                    - generic [ref=e794]:
+                      - generic [ref=e795]: Напряжение
+                      - generic [ref=e796]: 24DC
+                    - generic [ref=e797]:
+                      - generic [ref=e798]: Давление мин/макс, бар
+                      - generic [ref=e799]: 1.50..8.00
+                    - generic [ref=e800]:
+                      - generic [ref=e801]: Корпус
+                      - generic [ref=e802]: Алюминий
+                    - generic [ref=e803]:
+                      - generic [ref=e804]: Соленоид
+                      - generic [ref=e805]: Алюминий
+                    - generic [ref=e806]:
+                      - generic [ref=e807]: Исполнение
+                      - generic [ref=e808]: Ex ia
+                    - generic [ref=e809]:
+                      - generic [ref=e810]: Температура
+                      - generic [ref=e811]: "-40..60"
+                    - generic [ref=e812]:
+                      - generic [ref=e813]: IP
+                      - generic [ref=e814]: IP66
+                    - generic [ref=e815]:
+                      - generic [ref=e816]: Пневмоподключение
+                      - generic [ref=e817]: Трубный монтаж
+                    - generic [ref=e818]:
+                      - generic [ref=e819]: Резьба
+                      - generic [ref=e820]: G 1/2"
+                - generic [ref=e821]:
+                  - generic [ref=e822]: Цена по запросу
+                  - button "В корзину" [ref=e824]
+                  - button "В избранное" [ref=e825]
+              - generic [ref=e826] [cursor=pointer]:
+                - img "SV-A-P521-PG12P2-T53-C3H-24VDC-Exia" [ref=e828]
+                - generic [ref=e829]:
+                  - generic [ref=e830]:
+                    - generic [ref=e831]: SV-A-P521-PG12P2-T53-C3H-24VDC-Exia
+                    - generic [ref=e832]: "Соленоидный клапан SMARTA 5/2 С пилотным управлением (Непрямого действия) Золотниковый; Напр: 24DCВ, Темп. -53..60°С; Ex ia IIC T6 Ga X; IP66"
+                  - generic [ref=e833]:
+                    - generic [ref=e834]:
+                      - generic [ref=e835]: Управление
+                      - generic [ref=e836]: Моностабильный (Возврат пружиной)
+                    - generic [ref=e837]:
+                      - generic [ref=e838]: Функция
+                      - generic [ref=e839]: 5/2
+                    - generic [ref=e840]:
+                      - generic [ref=e841]: Напряжение
+                      - generic [ref=e842]: 24DC
+                    - generic [ref=e843]:
+                      - generic [ref=e844]: Давление мин/макс, бар
+                      - generic [ref=e845]: 1.50..8.00
+                    - generic [ref=e846]:
+                      - generic [ref=e847]: Корпус
+                      - generic [ref=e848]: Алюминий
+                    - generic [ref=e849]:
+                      - generic [ref=e850]: Соленоид
+                      - generic [ref=e851]: Алюминий
+                    - generic [ref=e852]:
+                      - generic [ref=e853]: Исполнение
+                      - generic [ref=e854]: Ex ia
+                    - generic [ref=e855]:
+                      - generic [ref=e856]: Температура
+                      - generic [ref=e857]: "-53..60"
+                    - generic [ref=e858]:
+                      - generic [ref=e859]: IP
+                      - generic [ref=e860]: IP66
+                    - generic [ref=e861]:
+                      - generic [ref=e862]: Пневмоподключение
+                      - generic [ref=e863]: Трубный монтаж
+                    - generic [ref=e864]:
+                      - generic [ref=e865]: Резьба
+                      - generic [ref=e866]: G 1/2"
+                - generic [ref=e867]:
+                  - generic [ref=e868]: Цена по запросу
+                  - button "В корзину" [ref=e870]
+                  - button "В избранное" [ref=e871]
+              - generic [ref=e872] [cursor=pointer]:
+                - img "SV-A-P521-PG14P2-T40-C3H-24VDC-Exia" [ref=e874]
+                - generic [ref=e875]:
+                  - generic [ref=e876]:
+                    - generic [ref=e877]: SV-A-P521-PG14P2-T40-C3H-24VDC-Exia
+                    - generic [ref=e878]: "Соленоидный клапан SMARTA 5/2 С пилотным управлением (Непрямого действия) Золотниковый; Напр: 24DCВ, Темп. -40..60°С; Ex ia IIC T6 Ga X; IP66"
+                  - generic [ref=e879]:
+                    - generic [ref=e880]:
+                      - generic [ref=e881]: Управление
+                      - generic [ref=e882]: Моностабильный (Возврат пружиной)
+                    - generic [ref=e883]:
+                      - generic [ref=e884]: Функция
+                      - generic [ref=e885]: 5/2
+                    - generic [ref=e886]:
+                      - generic [ref=e887]: Напряжение
+                      - generic [ref=e888]: 24DC
+                    - generic [ref=e889]:
+                      - generic [ref=e890]: Давление мин/макс, бар
+                      - generic [ref=e891]: 1.50..8.00
+                    - generic [ref=e892]:
+                      - generic [ref=e893]: Корпус
+                      - generic [ref=e894]: Алюминий
+                    - generic [ref=e895]:
+                      - generic [ref=e896]: Соленоид
+                      - generic [ref=e897]: Алюминий
+                    - generic [ref=e898]:
+                      - generic [ref=e899]: Исполнение
+                      - generic [ref=e900]: Ex ia
+                    - generic [ref=e901]:
+                      - generic [ref=e902]: Температура
+                      - generic [ref=e903]: "-40..60"
+                    - generic [ref=e904]:
+                      - generic [ref=e905]: IP
+                      - generic [ref=e906]: IP66
+                    - generic [ref=e907]:
+                      - generic [ref=e908]: Пневмоподключение
+                      - generic [ref=e909]: Трубный монтаж
+                    - generic [ref=e910]:
+                      - generic [ref=e911]: Резьба
+                      - generic [ref=e912]: G 1/4"
+                - generic [ref=e913]:
+                  - generic [ref=e914]: Цена по запросу
+                  - button "В корзину" [ref=e916]
+                  - button "В избранное" [ref=e917]
+              - generic [ref=e918] [cursor=pointer]:
+                - img "SV-A-P521-PG14P2-T53-C3H-24VDC-Exia" [ref=e920]
+                - generic [ref=e921]:
+                  - generic [ref=e922]:
+                    - generic [ref=e923]: SV-A-P521-PG14P2-T53-C3H-24VDC-Exia
+                    - generic [ref=e924]: "Соленоидный клапан SMARTA 5/2 С пилотным управлением (Непрямого действия) Золотниковый; Напр: 24DCВ, Темп. -53..60°С; Ex ia IIC T6 Ga X; IP66"
+                  - generic [ref=e925]:
+                    - generic [ref=e926]:
+                      - generic [ref=e927]: Управление
+                      - generic [ref=e928]: Моностабильный (Возврат пружиной)
+                    - generic [ref=e929]:
+                      - generic [ref=e930]: Функция
+                      - generic [ref=e931]: 5/2
+                    - generic [ref=e932]:
+                      - generic [ref=e933]: Напряжение
+                      - generic [ref=e934]: 24DC
+                    - generic [ref=e935]:
+                      - generic [ref=e936]: Давление мин/макс, бар
+                      - generic [ref=e937]: 1.50..8.00
+                    - generic [ref=e938]:
+                      - generic [ref=e939]: Корпус
+                      - generic [ref=e940]: Алюминий
+                    - generic [ref=e941]:
+                      - generic [ref=e942]: Соленоид
+                      - generic [ref=e943]: Алюминий
+                    - generic [ref=e944]:
+                      - generic [ref=e945]: Исполнение
+                      - generic [ref=e946]: Ex ia
+                    - generic [ref=e947]:
+                      - generic [ref=e948]: Температура
+                      - generic [ref=e949]: "-53..60"
+                    - generic [ref=e950]:
+                      - generic [ref=e951]: IP
+                      - generic [ref=e952]: IP66
+                    - generic [ref=e953]:
+                      - generic [ref=e954]: Пневмоподключение
+                      - generic [ref=e955]: Трубный монтаж
+                    - generic [ref=e956]:
+                      - generic [ref=e957]: Резьба
+                      - generic [ref=e958]: G 1/4"
+                - generic [ref=e959]:
+                  - generic [ref=e960]: Цена по запросу
+                  - button "В корзину" [ref=e962]
+                  - button "В избранное" [ref=e963]
+              - generic [ref=e964] [cursor=pointer]:
+                - img "SV-A-P522-PG12P2-T40-C3H-24VDC-Exia" [ref=e966]
+                - generic [ref=e967]:
+                  - generic [ref=e968]:
+                    - generic [ref=e969]: SV-A-P522-PG12P2-T40-C3H-24VDC-Exia
+                    - generic [ref=e970]: "Соленоидный клапан SMARTA 5/2 С пилотным управлением (Непрямого действия) Золотниковый; Напр: 24DCВ, Темп. -40..60°С; Ex ia IIC T6 Ga X; IP66"
+                  - generic [ref=e971]:
+                    - generic [ref=e972]:
+                      - generic [ref=e973]: Управление
+                      - generic [ref=e974]: Бистабильный (2 катушки)
+                    - generic [ref=e975]:
+                      - generic [ref=e976]: Функция
+                      - generic [ref=e977]: 5/2
+                    - generic [ref=e978]:
+                      - generic [ref=e979]: Напряжение
+                      - generic [ref=e980]: 24DC
+                    - generic [ref=e981]:
+                      - generic [ref=e982]: Давление мин/макс, бар
+                      - generic [ref=e983]: 1.50..8.00
+                    - generic [ref=e984]:
+                      - generic [ref=e985]: Корпус
+                      - generic [ref=e986]: Алюминий
+                    - generic [ref=e987]:
+                      - generic [ref=e988]: Соленоид
+                      - generic [ref=e989]: Алюминий
+                    - generic [ref=e990]:
+                      - generic [ref=e991]: Исполнение
+                      - generic [ref=e992]: Ex ia
+                    - generic [ref=e993]:
+                      - generic [ref=e994]: Температура
+                      - generic [ref=e995]: "-40..60"
+                    - generic [ref=e996]:
+                      - generic [ref=e997]: IP
+                      - generic [ref=e998]: IP66
+                    - generic [ref=e999]:
+                      - generic [ref=e1000]: Пневмоподключение
+                      - generic [ref=e1001]: Трубный монтаж
+                    - generic [ref=e1002]:
+                      - generic [ref=e1003]: Резьба
+                      - generic [ref=e1004]: G 1/2"
+                - generic [ref=e1005]:
+                  - generic [ref=e1006]: Цена по запросу
+                  - button "В корзину" [ref=e1008]
+                  - button "В избранное" [ref=e1009]
+              - generic [ref=e1010] [cursor=pointer]:
+                - img "SV-A-P522-PG12P2-T53-C3H-24VDC-Exia" [ref=e1012]
+                - generic [ref=e1013]:
+                  - generic [ref=e1014]:
+                    - generic [ref=e1015]: SV-A-P522-PG12P2-T53-C3H-24VDC-Exia
+                    - generic [ref=e1016]: "Соленоидный клапан SMARTA 5/2 С пилотным управлением (Непрямого действия) Золотниковый; Напр: 24DCВ, Темп. -53..60°С; Ex ia IIC T6 Ga X; IP66"
+                  - generic [ref=e1017]:
+                    - generic [ref=e1018]:
+                      - generic [ref=e1019]: Управление
+                      - generic [ref=e1020]: Бистабильный (2 катушки)
+                    - generic [ref=e1021]:
+                      - generic [ref=e1022]: Функция
+                      - generic [ref=e1023]: 5/2
+                    - generic [ref=e1024]:
+                      - generic [ref=e1025]: Напряжение
+                      - generic [ref=e1026]: 24DC
+                    - generic [ref=e1027]:
+                      - generic [ref=e1028]: Давление мин/макс, бар
+                      - generic [ref=e1029]: 1.50..8.00
+                    - generic [ref=e1030]:
+                      - generic [ref=e1031]: Корпус
+                      - generic [ref=e1032]: Алюминий
+                    - generic [ref=e1033]:
+                      - generic [ref=e1034]: Соленоид
+                      - generic [ref=e1035]: Алюминий
+                    - generic [ref=e1036]:
+                      - generic [ref=e1037]: Исполнение
+                      - generic [ref=e1038]: Ex ia
+                    - generic [ref=e1039]:
+                      - generic [ref=e1040]: Температура
+                      - generic [ref=e1041]: "-53..60"
+                    - generic [ref=e1042]:
+                      - generic [ref=e1043]: IP
+                      - generic [ref=e1044]: IP66
+                    - generic [ref=e1045]:
+                      - generic [ref=e1046]: Пневмоподключение
+                      - generic [ref=e1047]: Трубный монтаж
+                    - generic [ref=e1048]:
+                      - generic [ref=e1049]: Резьба
+                      - generic [ref=e1050]: G 1/2"
+                - generic [ref=e1051]:
+                  - generic [ref=e1052]: Цена по запросу
+                  - button "В корзину" [ref=e1054]
+                  - button "В избранное" [ref=e1055]
+              - generic [ref=e1056] [cursor=pointer]:
+                - img "SV-A-P522-PG14P2-T40-C3H-24VDC-Exia" [ref=e1058]
+                - generic [ref=e1059]:
+                  - generic [ref=e1060]:
+                    - generic [ref=e1061]: SV-A-P522-PG14P2-T40-C3H-24VDC-Exia
+                    - generic [ref=e1062]: "Соленоидный клапан SMARTA 5/2 С пилотным управлением (Непрямого действия) Золотниковый; Напр: 24DCВ, Темп. -40..60°С; Ex ia IIC T6 Ga X; IP66"
+                  - generic [ref=e1063]:
+                    - generic [ref=e1064]:
+                      - generic [ref=e1065]: Управление
+                      - generic [ref=e1066]: Бистабильный (2 катушки)
+                    - generic [ref=e1067]:
+                      - generic [ref=e1068]: Функция
+                      - generic [ref=e1069]: 5/2
+                    - generic [ref=e1070]:
+                      - generic [ref=e1071]: Напряжение
+                      - generic [ref=e1072]: 24DC
+                    - generic [ref=e1073]:
+                      - generic [ref=e1074]: Давление мин/макс, бар
+                      - generic [ref=e1075]: 1.50..8.00
+                    - generic [ref=e1076]:
+                      - generic [ref=e1077]: Корпус
+                      - generic [ref=e1078]: Алюминий
+                    - generic [ref=e1079]:
+                      - generic [ref=e1080]: Соленоид
+                      - generic [ref=e1081]: Алюминий
+                    - generic [ref=e1082]:
+                      - generic [ref=e1083]: Исполнение
+                      - generic [ref=e1084]: Ex ia
+                    - generic [ref=e1085]:
+                      - generic [ref=e1086]: Температура
+                      - generic [ref=e1087]: "-40..60"
+                    - generic [ref=e1088]:
+                      - generic [ref=e1089]: IP
+                      - generic [ref=e1090]: IP66
+                    - generic [ref=e1091]:
+                      - generic [ref=e1092]: Пневмоподключение
+                      - generic [ref=e1093]: Трубный монтаж
+                    - generic [ref=e1094]:
+                      - generic [ref=e1095]: Резьба
+                      - generic [ref=e1096]: G 1/4"
+                - generic [ref=e1097]:
+                  - generic [ref=e1098]: Цена по запросу
+                  - button "В корзину" [ref=e1100]
+                  - button "В избранное" [ref=e1101]
+              - generic [ref=e1102] [cursor=pointer]:
+                - img "SV-A-P522-PG14P2-T53-C3H-24VDC-Exia" [ref=e1104]
+                - generic [ref=e1105]:
+                  - generic [ref=e1106]:
+                    - generic [ref=e1107]: SV-A-P522-PG14P2-T53-C3H-24VDC-Exia
+                    - generic [ref=e1108]: "Соленоидный клапан SMARTA 5/2 С пилотным управлением (Непрямого действия) Золотниковый; Напр: 24DCВ, Темп. -53..60°С; Ex ia IIC T6 Ga X; IP66"
+                  - generic [ref=e1109]:
+                    - generic [ref=e1110]:
+                      - generic [ref=e1111]: Управление
+                      - generic [ref=e1112]: Бистабильный (2 катушки)
+                    - generic [ref=e1113]:
+                      - generic [ref=e1114]: Функция
+                      - generic [ref=e1115]: 5/2
+                    - generic [ref=e1116]:
+                      - generic [ref=e1117]: Напряжение
+                      - generic [ref=e1118]: 24DC
+                    - generic [ref=e1119]:
+                      - generic [ref=e1120]: Давление мин/макс, бар
+                      - generic [ref=e1121]: 1.50..8.00
+                    - generic [ref=e1122]:
+                      - generic [ref=e1123]: Корпус
+                      - generic [ref=e1124]: Алюминий
+                    - generic [ref=e1125]:
+                      - generic [ref=e1126]: Соленоид
+                      - generic [ref=e1127]: Алюминий
+                    - generic [ref=e1128]:
+                      - generic [ref=e1129]: Исполнение
+                      - generic [ref=e1130]: Ex ia
+                    - generic [ref=e1131]:
+                      - generic [ref=e1132]: Температура
+                      - generic [ref=e1133]: "-53..60"
+                    - generic [ref=e1134]:
+                      - generic [ref=e1135]: IP
+                      - generic [ref=e1136]: IP66
+                    - generic [ref=e1137]:
+                      - generic [ref=e1138]: Пневмоподключение
+                      - generic [ref=e1139]: Трубный монтаж
+                    - generic [ref=e1140]:
+                      - generic [ref=e1141]: Резьба
+                      - generic [ref=e1142]: G 1/4"
+                - generic [ref=e1143]:
+                  - generic [ref=e1144]: Цена по запросу
+                  - button "В корзину" [ref=e1146]
+                  - button "В избранное" [ref=e1147]
+              - generic [ref=e1148] [cursor=pointer]:
+                - img "SV-A-P52C1-FG12P2-T40-C3H-24VDC-Exia" [ref=e1150]
+                - generic [ref=e1151]:
+                  - generic [ref=e1152]:
+                    - generic [ref=e1153]: SV-A-P52C1-FG12P2-T40-C3H-24VDC-Exia
+                    - generic [ref=e1154]: "Соленоидный клапан SMARTA 5/2-3/2 С пилотным управлением (Непрямого действия) Золотниковый; Напр: 24DCВ, Темп. -40..60°С; Ex ia IIC T6 Ga X; IP66"
+                  - generic [ref=e1155]:
+                    - generic [ref=e1156]:
+                      - generic [ref=e1157]: Управление
+                      - generic [ref=e1158]: Моностабильный (Возврат пружиной)
+                    - generic [ref=e1159]:
+                      - generic [ref=e1160]: Функция
+                      - generic [ref=e1161]: 5/2-3/2
+                    - generic [ref=e1162]:
+                      - generic [ref=e1163]: Напряжение
+                      - generic [ref=e1164]: 24DC
+                    - generic [ref=e1165]:
+                      - generic [ref=e1166]: Давление мин/макс, бар
+                      - generic [ref=e1167]: 1.50..8.00
+                    - generic [ref=e1168]:
+                      - generic [ref=e1169]: Корпус
+                      - generic [ref=e1170]: Алюминий
+                    - generic [ref=e1171]:
+                      - generic [ref=e1172]: Соленоид
+                      - generic [ref=e1173]: Алюминий
+                    - generic [ref=e1174]:
+                      - generic [ref=e1175]: Исполнение
+                      - generic [ref=e1176]: Ex ia
+                    - generic [ref=e1177]:
+                      - generic [ref=e1178]: Температура
+                      - generic [ref=e1179]: "-40..60"
+                    - generic [ref=e1180]:
+                      - generic [ref=e1181]: IP
+                      - generic [ref=e1182]: IP66
+                    - generic [ref=e1183]:
+                      - generic [ref=e1184]: Пневмоподключение
+                      - generic [ref=e1185]: Namur-2 (G1/2-G3/8)
+                    - generic [ref=e1186]:
+                      - generic [ref=e1187]: Резьба
+                      - generic [ref=e1188]: G 1/2"
+                - generic [ref=e1189]:
+                  - generic [ref=e1190]: Цена по запросу
+                  - button "В корзину" [ref=e1192]
+                  - button "В избранное" [ref=e1193]
+              - generic [ref=e1194] [cursor=pointer]:
+                - img "SV-A-P52C1-FG12P2-T53-C3H-24VDC-Exia Копия" [ref=e1196]
+                - generic [ref=e1197]:
+                  - generic [ref=e1198]:
+                    - generic [ref=e1199]: SV-A-P52C1-FG12P2-T53-C3H-24VDC-Exia Копия
+                    - generic [ref=e1200]: "Соленоидный клапан SMARTA 5/2-3/2 С пилотным управлением (Непрямого действия) Золотниковый; Напр: 24DCВ, Темп. -53..60°С; Ex ia IIC T6 Ga X; IP66"
+                  - generic [ref=e1201]:
+                    - generic [ref=e1202]:
+                      - generic [ref=e1203]: Управление
+                      - generic [ref=e1204]: Моностабильный (Возврат пружиной)
+                    - generic [ref=e1205]:
+                      - generic [ref=e1206]: Функция
+                      - generic [ref=e1207]: 5/2-3/2
+                    - generic [ref=e1208]:
+                      - generic [ref=e1209]: Напряжение
+                      - generic [ref=e1210]: 24DC
+                    - generic [ref=e1211]:
+                      - generic [ref=e1212]: Давление мин/макс, бар
+                      - generic [ref=e1213]: 1.50..8.00
+                    - generic [ref=e1214]:
+                      - generic [ref=e1215]: Корпус
+                      - generic [ref=e1216]: Алюминий
+                    - generic [ref=e1217]:
+                      - generic [ref=e1218]: Соленоид
+                      - generic [ref=e1219]: Алюминий
+                    - generic [ref=e1220]:
+                      - generic [ref=e1221]: Исполнение
+                      - generic [ref=e1222]: Ex ia
+                    - generic [ref=e1223]:
+                      - generic [ref=e1224]: Температура
+                      - generic [ref=e1225]: "-53..60"
+                    - generic [ref=e1226]:
+                      - generic [ref=e1227]: IP
+                      - generic [ref=e1228]: IP66
+                    - generic [ref=e1229]:
+                      - generic [ref=e1230]: Пневмоподключение
+                      - generic [ref=e1231]: Namur-2 (G1/2-G3/8)
+                    - generic [ref=e1232]:
+                      - generic [ref=e1233]: Резьба
+                      - generic [ref=e1234]: G 1/2"
+                - generic [ref=e1235]:
+                  - generic [ref=e1236]: Цена по запросу
+                  - button "В корзину" [ref=e1238]
+                  - button "В избранное" [ref=e1239]
+              - generic [ref=e1240] [cursor=pointer]:
+                - img "SV-A-P52C1-FG14P2-T40-C3H-24VDC-Exia Копия" [ref=e1242]
+                - generic [ref=e1243]:
+                  - generic [ref=e1244]:
+                    - generic [ref=e1245]: SV-A-P52C1-FG14P2-T40-C3H-24VDC-Exia Копия
+                    - generic [ref=e1246]: "Соленоидный клапан SMARTA 5/2-3/2 С пилотным управлением (Непрямого действия) Золотниковый; Напр: 24DCВ, Темп. -40..60°С; Ex ia IIC T6 Ga X; IP66"
+                  - generic [ref=e1247]:
+                    - generic [ref=e1248]:
+                      - generic [ref=e1249]: Управление
+                      - generic [ref=e1250]: Моностабильный (Возврат пружиной)
+                    - generic [ref=e1251]:
+                      - generic [ref=e1252]: Функция
+                      - generic [ref=e1253]: 5/2-3/2
+                    - generic [ref=e1254]:
+                      - generic [ref=e1255]: Напряжение
+                      - generic [ref=e1256]: 24DC
+                    - generic [ref=e1257]:
+                      - generic [ref=e1258]: Давление мин/макс, бар
+                      - generic [ref=e1259]: 1.50..8.00
+                    - generic [ref=e1260]:
+                      - generic [ref=e1261]: Корпус
+                      - generic [ref=e1262]: Алюминий
+                    - generic [ref=e1263]:
+                      - generic [ref=e1264]: Соленоид
+                      - generic [ref=e1265]: Алюминий
+                    - generic [ref=e1266]:
+                      - generic [ref=e1267]: Исполнение
+                      - generic [ref=e1268]: Ex ia
+                    - generic [ref=e1269]:
+                      - generic [ref=e1270]: Температура
+                      - generic [ref=e1271]: "-40..60"
+                    - generic [ref=e1272]:
+                      - generic [ref=e1273]: IP
+                      - generic [ref=e1274]: IP66
+                    - generic [ref=e1275]:
+                      - generic [ref=e1276]: Пневмоподключение
+                      - generic [ref=e1277]: Namur-1 (G1/4-G1/8)
+                    - generic [ref=e1278]:
+                      - generic [ref=e1279]: Резьба
+                      - generic [ref=e1280]: G 1/4"
+                - generic [ref=e1281]:
+                  - generic [ref=e1282]: Цена по запросу
+                  - button "В корзину" [ref=e1284]
+                  - button "В избранное" [ref=e1285]
+            - generic [ref=e1286]:
+              - button "← Назад" [disabled] [ref=e1287]
+              - generic [ref=e1288]: 1–24 из 112
+              - button "Вперёд →" [ref=e1289] [cursor=pointer]

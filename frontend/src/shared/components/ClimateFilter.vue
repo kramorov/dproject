@@ -125,12 +125,29 @@ const climateDescription = computed(() => {
 })
 
 function emitTemps() {
+  const zone = selectedZone.value
+  const placement = selectedPlacement.value
+  const base = {
+    zone_id: zoneId.value ?? null,
+    zone_code: zone ? zone.code : null,
+    zone_name: zone ? zone.name : null,
+    placement_id: placementId.value ?? null,
+    placement_code: placement ? placement.code : null,
+  }
   if (matchedCondition.value) {
-    emit('update:temps', { zone_id: zoneId.value, placement_id: placementId.value,
-      min_temp: matchedCondition.value.min_temp_work, max_temp: matchedCondition.value.max_temp_work,
-      designation: `${selectedZone.value?.name || ''}${selectedPlacement.value?.code || ''}` })
+    const mc = matchedCondition.value
+    emit('update:temps', {
+      ...base,
+      condition_id: mc.id ?? null,
+      min_temp: mc.min_temp_work,
+      max_temp: mc.max_temp_work,
+      min_temp_extremal: mc.min_temp_extremal ?? null,
+      max_temp_extremal: mc.max_temp_extremal ?? null,
+      designation: `${zone?.name || ''}${placement?.code || ''}`,
+      manual: false,
+    })
   } else if (manualMinTemp.value != null || manualMaxTemp.value != null) {
-    const temps = { zone_id: zoneId.value, placement_id: placementId.value, designation: t('climate.manual') }
+    const temps = { ...base, condition_id: null, designation: null, manual: true }
     if (manualMinTemp.value != null) temps.min_temp = Number(manualMinTemp.value)
     if (manualMaxTemp.value != null) temps.max_temp = Number(manualMaxTemp.value)
     emit('update:temps', temps)

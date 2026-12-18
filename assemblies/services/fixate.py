@@ -11,12 +11,18 @@ from django.utils import timezone
 
 from assemblies.models import AssemblyRequirements
 from assemblies.services.snapshot import build_assembly_snapshot
+from assemblies.services.identity import compute_assembly_fingerprint, generate_assembly_name
 
 TERMINAL_STATUSES = ("selected", "skipped")
 
 
 def fixate(assembly: AssemblyRequirements, *, user=None, comment: str = "") -> AssemblyRequirements:
     """Закрепляет draft → fixed (смена статуса той же записи, без копии).
+
+    Перед закреплением считает отпечаток состава и ищет уже закреплённую
+    сборку с тем же составом. Если такая есть — возвращает её (дедупликация),
+    а текущий draft НЕ переводится в fixed (вызывающий код должен использовать
+    возвращённую сборку).
 
     Raises:
         ValueError: если не все узлы в терминальном статусе.
@@ -42,17 +48,38 @@ def fixate(assembly: AssemblyRequirements, *, user=None, comment: str = "") -> A
             + ", ".join(f"#{m.id}" for m in unfixed_modules)
         )
 
+    fingerprint = compute_assembly_fingerprint(assembly)
+
+    # Дедупликация: только для «содержательных» сборок (есть выбранный SKU).
+    # Пустые/полностью пропущенные сборки не дедуплицируются — это рабочие черновики.
+    has_selected = assembly.components.filter(selected_sku_id__isnull=False).exists()
+    if has_selected:
+        existing = (
+            AssemblyRequirements.objects
+            .filter(fingerprint=fingerprint, status="fixed")
+            .exclude(pk=assembly.pk)
+            .first()
+        )
+        if existing is not None:
+            return existing  # та же сборка уже закреплена — переиспользуем
+
     assembly.status = "fixed"
     assembly.revision = _chain_depth(assembly) + 1
     assembly.fixed_at = timezone.now()
     assembly.fixed_by = user
     assembly.fixation_comment = comment
+    # Отпечаток ставим только для «содержательных» сборок; у пустых он None,
+    # чтобы не конфликтовать с partial unique-констрейнтом (NULL уникальностью
+    # не считается, а пустые сборки одного кита дают одинаковый fingerprint).
+    assembly.fingerprint = fingerprint if has_selected else None
     # Полный снимок результата на момент закрепления.
     assembly.snapshot = build_assembly_snapshot(assembly)
+    # Автоназвание: «{model_code главного} · ASM-{номер}».
+    assembly.name = generate_assembly_name(assembly)
     assembly.save(
         update_fields=[
             "status", "revision", "fixed_at", "fixed_by",
-            "fixation_comment", "snapshot", "updated_at",
+            "fixation_comment", "fingerprint", "snapshot", "name", "updated_at",
         ]
     )
     return assembly

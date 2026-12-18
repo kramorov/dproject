@@ -140,7 +140,24 @@ def resolve_derivation_params(
             continue
         params[rule.target_param] = _apply_transform(rule, value, context)
 
-    return params
+    return _json_safe(params)
+
+
+def _json_safe(value):
+    """Приводит результат каскада к JSON-сериализуемому виду.
+
+    DerivationRule может скопировать FK-объект (правило указывает поле без
+    ``_id``), а cascade_params — JSONField. Модельные инстансы схлопываются в
+    ``pk``, чтобы сохранение не падало с «Object of type ... is not JSON
+    serializable».
+    """
+    if isinstance(value, models.Model):
+        return value.pk
+    if isinstance(value, dict):
+        return {k: _json_safe(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple, set)):
+        return [_json_safe(v) for v in value]
+    return value
 
 
 def cascade_after_select(component: ComponentRequirement) -> dict:

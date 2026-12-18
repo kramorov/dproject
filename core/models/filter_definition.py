@@ -348,18 +348,29 @@ class FilterDefinition:
         elif self.filter_type == FilterType.EXD_COMPATIBLE:
             # Принимает: одиночный ExdOption ID (→ get_compatible_ids),
             # список ID, comma-separated строку, или sentinel'ы:
-            #   _none_  — общепромышленное (exd отсутствует: exd__isnull=True)
+            #   _none_  — общепромышленное (без конкретных видов Ex;
+            #             exd__isnull=True)
             #   _empty_ — нет совместимых (возвращает пустой queryset)
+            # Sentinel'ы приходят и скаляром, и списком (['_none_']/['_empty_'])
+            # — из global_requirements.exd (ExdFilter), поэтому нормализуем оба.
             # Для одиночного ID — расширяет до всех совместимых (rating__gte).
             try:
+                if isinstance(value, (list, tuple)):
+                    if not value:
+                        return None, None
+                    str_values = [str(v) for v in value]
+                    if '_empty_' in str_values:
+                        return f"{self.model_field}__in", []
+                    ids = [int(v) for v in value if str(v) not in ('_none_', '_empty_')]
+                    if ids:
+                        return f"{self.model_field}__in", ids
+                    if '_none_' in str_values:
+                        return f"{self.model_field}__isnull", True
+                    return None, None
                 if value == '_none_':
                     return f"{self.model_field}__isnull", True
                 if value == '_empty_':
                     return f"{self.model_field}__in", []
-                if isinstance(value, list):
-                    if not value:
-                        return None, None
-                    return f"{self.model_field}__in", [int(v) for v in value]
                 if isinstance(value, str) and ',' in value:
                     ids = [int(v.strip()) for v in value.split(',') if v.strip()]
                     if ids:

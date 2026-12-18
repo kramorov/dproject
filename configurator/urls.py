@@ -23,6 +23,7 @@ from configurator.api.views import (
     DerivationOptionsView,
     DerivationValueOptionsView,
     IpOptionsView,
+    RecommendationView,
 )
 from configurator.api.admin_views import (
     ParameterRuleViewSet,
@@ -34,6 +35,7 @@ from configurator.api.admin_views import (
     EquipmentTypeViewSet,
     ModelFieldSnapshotViewSet,
     ParameterCatalogViewSet,
+    SelectionRecommendationViewSet,
 )
 
 urlpatterns = [
@@ -61,6 +63,7 @@ urlpatterns = [
     path('derivation-options/', DerivationOptionsView.as_view(), name='configurator_derivation_options'),
     path('derivation-value-options/', DerivationValueOptionsView.as_view(), name='configurator_derivation_value_options'),
     path('ip-options/', IpOptionsView.as_view(), name='configurator_ip_options'),
+    path('recommendation/', RecommendationView.as_view(), name='configurator_recommendation'),
 ]
 
 # ── Admin CRUD ──
@@ -74,4 +77,5 @@ router.register(r'admin/parameter-catalog', ParameterCatalogViewSet, basename='a
 router.register(r'admin/fitting-patterns', FittingPatternViewSet, basename='admin_fitting_pattern')
 router.register(r'admin/fitting-pattern-items', FittingPatternItemViewSet, basename='admin_fitting_pattern_item')
 router.register(r'admin/equipment-types', EquipmentTypeViewSet, basename='admin_equipment_type')
+router.register(r'admin/selection-recommendations', SelectionRecommendationViewSet, basename='admin_selection_recommendation')
 urlpatterns += router.urls

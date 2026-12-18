@@ -81,6 +81,19 @@ class CompositionGroup(models.Model):
         help_text=_("EquipmentType, входящие в эту группу"),
     )
 
+    main_equipment_type = models.ForeignKey(
+        "core.EquipmentType",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="main_composition_groups",
+        verbose_name=_("Главный тип оборудования"),
+        help_text=_(
+            "Явно заданный главный компонент сборки (для автоназвания и «первого"
+            " компонента»). Если пусто — берётся первый не-slot узел в порядке дерева."
+        ),
+    )
+
     group_type = models.CharField(
         max_length=16,
         choices=GROUP_TYPE_CHOICES,

@@ -127,6 +127,7 @@ const routes = [
 
   // Администрирование — Настройка системы
   { path: '/admin/configurator-rules', component: () => import('../pages/admin/ConfiguratorRulesPage.vue'), meta: { title: 'Правила конфигуратора', object: 'configurator.rules', action: 'edit' } },
+  { path: '/admin/selection-recommendations', component: () => import('../pages/admin/SelectionRecommendationPage.vue'), meta: { title: 'Рекомендации по выбору', object: 'configurator.rules', action: 'edit' } },
 
   // Администрирование — только для admin/staff
   { path: '/admin/customers', component: () => import('../pages/admin/CustomerAdminPage.vue'), meta: { title: 'Клиенты', object: 'admin.customers', action: 'edit' } },

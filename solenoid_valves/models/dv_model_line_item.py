@@ -19,6 +19,7 @@ from .sv_options import ValveFunction, ValveActuationVariety, ManualOverride
 from .dv_item_fields import DV_ITEM_TEMPLATE_FIELDS
 from materials.models import MaterialGeneral, MaterialSpecified
 from params.models import PowerSupplies, PneumaticConnection, ThreadSize
+from params.exd_models import ExdOption
 from producers.models import Brands, Producer
 from electric_actuators.models import CableGlandHolesSet
 from sku.models import SKUMixin
@@ -420,6 +421,14 @@ class DirectionValve(CatalogSerializerMixin,
 
     # ── Взрывозащита: выбор опции серии (единый паттерн, см. exd-option.md) ──
     exd_through_model = 'solenoid_valves.DirectionValveExdOption'
+
+    @classmethod
+    def _get_exd_id_options(cls):
+        """Опции фильтра Exd — все активные ExdOption (для CUSTOM data source)."""
+        return [
+            {'id': obj.id, 'name': obj.name, 'code': obj.code}
+            for obj in ExdOption.objects.filter(is_active=True).order_by('name')
+        ]
 
     class Meta:
         ordering = ['sorting_order', 'code']

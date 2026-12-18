@@ -1,0 +1,21 @@
+- generic [ref=e3]:
+  - banner [ref=e4]:
+    - link "На главную" [ref=e6] [cursor=pointer]:
+      - /url: /
+    - navigation
+    - generic [ref=e8]:
+      - generic [ref=e9]: Глобальный поиск модели по артикулу
+      - textbox "Глобальный поиск модели по артикулу" [ref=e11]:
+        - /placeholder: Введите артикул…
+    - generic [ref=e12]:
+      - generic [ref=e13] [cursor=pointer]
+      - link "Избранное" [ref=e18] [cursor=pointer]:
+        - /url: /favorites
+    - generic [ref=e21]:
+      - generic [ref=e22]:
+        - button "RU" [ref=e23] [cursor=pointer]
+        - button "EN" [ref=e24] [cursor=pointer]
+        - button "中文" [ref=e25] [cursor=pointer]
+      - link "Вход" [ref=e26] [cursor=pointer]:
+        - /url: /login
+  - main [ref=e27]

@@ -1,0 +1,67 @@
+- generic [ref=e3]:
+  - banner [ref=e4]:
+    - link "На главную" [ref=e6] [cursor=pointer]:
+      - /url: /
+    - navigation [ref=e28]:
+      - generic [ref=e29]:
+        - generic [ref=e30]: Каталоги ▾
+        - generic [ref=e32]: Конфигураторы ▾
+        - generic [ref=e34]: ЕТТ ▾
+        - generic [ref=e36]: AI ▾
+        - generic [ref=e38]: Заявки клиентов ▾
+        - generic [ref=e40]: О проекте ▾
+    - generic [ref=e8]:
+      - generic [ref=e9]: Глобальный поиск модели по артикулу
+      - textbox "Глобальный поиск модели по артикулу" [ref=e11]:
+        - /placeholder: Введите артикул…
+    - generic [ref=e12]:
+      - generic [ref=e13] [cursor=pointer]
+      - link "Избранное" [ref=e18] [cursor=pointer]:
+        - /url: /favorites
+    - generic [ref=e21]:
+      - generic [ref=e22]:
+        - button "RU" [ref=e23] [cursor=pointer]
+        - button "EN" [ref=e24] [cursor=pointer]
+        - button "中文" [ref=e25] [cursor=pointer]
+      - link "Вход" [ref=e26] [cursor=pointer]:
+        - /url: /login
+  - main [ref=e27]:
+    - generic [ref=e43]:
+      - navigation [ref=e44]:
+        - list [ref=e45]:
+          - listitem [ref=e46]:
+            - link "Каталог" [ref=e47] [cursor=pointer]:
+              - /url: "#"
+            - text: /
+          - listitem [ref=e48]:
+            - generic [ref=e49]: Клапаны
+      - generic [ref=e50]:
+        - button "Просмотр по сериям" [ref=e51] [cursor=pointer]
+        - button "Инженерный подбор" [ref=e52] [cursor=pointer]
+        - button "Быстрый подбор" [ref=e53] [cursor=pointer]
+        - button "Мастер подбора" [ref=e54] [cursor=pointer]
+        - button "AI подбор" [ref=e55] [cursor=pointer]
+      - generic [ref=e56]:
+        - generic [ref=e57]: CatalogSection
+        - generic [ref=e58]:
+          - heading "Распределительные клапаны" [level=1] [ref=e59]
+          - paragraph [ref=e60]: Выберите серию клапана
+        - generic [ref=e61]:
+          - generic [ref=e62] [cursor=pointer]:
+            - img "RP" [ref=e64]
+            - generic [ref=e65]:
+              - heading "Серия RP" [level=3] [ref=e66]
+              - paragraph [ref=e67]: Серия недорогих распределителей 3/2 и 5/2 для общепромышленного применения
+          - generic [ref=e68] [cursor=pointer]:
+            - img "RPA" [ref=e70]
+            - generic [ref=e71]:
+              - heading "Серия RPA" [level=3] [ref=e72]
+              - paragraph [ref=e73]: Серия взрывозащищенных клапанов 5/2 для низких температур окружающей среды.
+          - generic [ref=e74] [cursor=pointer]:
+            - img "SKA" [ref=e76]
+            - generic [ref=e77]:
+              - heading "Серия SKA" [level=3] [ref=e78]
+              - paragraph [ref=e79]: Серия взрывозащищённых клапанов 3/2, импортозамещенный технический аналог серии 327 ASCO
+          - generic [ref=e80] [cursor=pointer]:
+            - img "SV-A-P" [ref=e82]
+            - heading "Серия SV-A-P" [level=3] [ref=e84]

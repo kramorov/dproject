@@ -461,6 +461,7 @@ export default {
   'menu.mediaLibrary': 'Media library',
   'menu.storageBackup': 'Storage backup',
   'menu.configuratorRules': 'Configurator rules',
+  'menu.selectionRecommendations': 'Selection recommendations',
   'menu.permissions': 'Permissions',
   'menu.tools': 'Tools',
   'menu.imageProcessing': 'Image processing',

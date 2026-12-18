@@ -16,6 +16,7 @@ class ComponentRequirementSerializer(serializers.ModelSerializer):
 
     equipment_type_code = serializers.SerializerMethodField()
     equipment_type_name = serializers.SerializerMethodField()
+    composition_group_name = serializers.SerializerMethodField()
     assembly_ref_name = serializers.SerializerMethodField()
     group_type = serializers.SerializerMethodField()
     children = serializers.SerializerMethodField()
@@ -27,6 +28,7 @@ class ComponentRequirementSerializer(serializers.ModelSerializer):
             'equipment_type',
             'equipment_type_code',
             'equipment_type_name',
+            'composition_group_name',
             'assembly_ref_name',
             'group_type',
             'parent',
@@ -59,6 +61,9 @@ class ComponentRequirementSerializer(serializers.ModelSerializer):
 
     def get_equipment_type_name(self, obj):
         return obj.equipment_type.name if obj.equipment_type else None
+
+    def get_composition_group_name(self, obj):
+        return obj.composition_group_node.name if obj.composition_group_node else None
 
     def get_assembly_ref_name(self, obj):
         if not obj.assembly_ref_id:
@@ -96,6 +101,7 @@ class AssemblyRequirementsSerializer(serializers.ModelSerializer):
     """Сериализатор AssemblyRequirements с деревом компонентов."""
 
     composition_group_code = serializers.SerializerMethodField()
+    main_equipment_type_code = serializers.SerializerMethodField()
     components = serializers.SerializerMethodField()
 
     class Meta:
@@ -105,6 +111,7 @@ class AssemblyRequirementsSerializer(serializers.ModelSerializer):
             'name',
             'composition_group',
             'composition_group_code',
+            'main_equipment_type_code',
             'global_requirements',
             'status',
             'revision',
@@ -113,6 +120,7 @@ class AssemblyRequirementsSerializer(serializers.ModelSerializer):
             'requirement_version',
             'fixed_at',
             'fixation_comment',
+            'fingerprint',
             'snapshot',
             'created_at',
             'updated_at',
@@ -125,6 +133,12 @@ class AssemblyRequirementsSerializer(serializers.ModelSerializer):
 
     def get_composition_group_code(self, obj):
         return obj.composition_group.code if obj.composition_group else None
+
+    def get_main_equipment_type_code(self, obj):
+        cg = obj.composition_group
+        if cg and cg.main_equipment_type:
+            return cg.main_equipment_type.code
+        return None
 
     def get_components(self, obj):
         roots = obj.components.filter(parent__isnull=True).order_by('order')

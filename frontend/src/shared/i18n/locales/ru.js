@@ -75,6 +75,7 @@ export default {
   'menu.mediaLibrary': 'Медиабиблиотека',
   'menu.storageBackup': 'Бэкап хранилища',
   'menu.configuratorRules': 'Правила конфигуратора',
+  'menu.selectionRecommendations': 'Рекомендации по выбору',
   'menu.permissions': 'Права доступа',
   'menu.tools': 'Инструменты',
   'menu.imageProcessing': 'Обработка изображений',

@@ -1,5 +1,6 @@
 from django.conf import settings
 from django.db import models
+from django.db.models import Q
 
 
 class AssemblyRequirements(models.Model):
@@ -88,6 +89,19 @@ class AssemblyRequirements(models.Model):
     )
     fixation_comment = models.TextField(blank=True, default="")
 
+    # ── Дедупликация: отпечаток состава (см. compute_assembly_fingerprint) ──
+    fingerprint = models.CharField(
+        max_length=64,
+        null=True,
+        blank=True,
+        db_index=True,
+        help_text=(
+            "SHA-256 канонического состава (composition_group + global_requirements"
+            " + выбранные SKU/требования компонентов). Проставляется при fixate;"
+            " уникален среди fixed-сборок."
+        ),
+    )
+
     # ── Полный снимок результата (пишется при fixate) ──
     snapshot = models.JSONField(
         null=True,
@@ -120,6 +134,13 @@ class AssemblyRequirements(models.Model):
             models.Index(fields=["status"]),
             models.Index(fields=["is_template"]),
             models.Index(fields=["requirement_version", "status"]),
+        ]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["fingerprint"],
+                condition=Q(status="fixed"),
+                name="uq_assembly_fingerprint_fixed",
+            ),
         ]
 
     def __str__(self):

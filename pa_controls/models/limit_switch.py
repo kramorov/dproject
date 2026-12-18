@@ -415,6 +415,53 @@ class LimitSwitchBox(CatalogSerializerMixin,
         body = self.body
         return str(body.weight) if body and body.weight else ''
 
+    # ── Отверстия под кабельные вводы (для разворота аксессуаров КВ) ──
+
+    @property
+    def cable_gland_thread(self):
+        """Единая резьба отверстий КВ (первое непустое cg1..cg4 по всем наборам).
+
+        У корпуса БКВ отверстия заданы M2M-набором CableGlandHolesSet; берём
+        первое непустое отверстие — источник резьбы для каскада DerivationRule.
+        """
+        body = self.body
+        if body is None:
+            return None
+        for hs in body.cable_glands_holes.all():
+            for i in (1, 2, 3, 4):
+                ts = getattr(hs, f'cg{i}', None)
+                if ts is not None:
+                    return ts
+        return None
+
+    @property
+    def cable_gland_thread_id(self):
+        ts = self.cable_gland_thread
+        return ts.id if ts is not None else None
+
+    def get_cable_gland_holes(self):
+        """Список отверстий под кабельные вводы (для разворота аксессуаров КВ).
+
+        Возвращает: [{position, purpose, thread_id, thread_code, thread_name}]
+        """
+        holes = []
+        body = self.body
+        if body is None:
+            return holes
+        for hs in body.cable_glands_holes.all():
+            for i in (1, 2, 3, 4):
+                ts = getattr(hs, f'cg{i}', None)
+                if ts is None:
+                    continue
+                holes.append({
+                    'position': i,
+                    'purpose': f'отверстие {i} под кабельный ввод',
+                    'thread_id': ts.id,
+                    'thread_code': getattr(ts, 'code', '') or '',
+                    'thread_name': str(ts),
+                })
+        return holes
+
     @property
     def get_is_pneumatic_display(self) -> str:
         return 'Да' if self.is_pneumatic else 'Нет'

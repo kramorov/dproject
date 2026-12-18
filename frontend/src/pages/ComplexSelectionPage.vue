@@ -40,6 +40,7 @@
         </div>
 
         <div v-if="creating" class="hint">Создание сборки...</div>
+        <div v-if="warning" class="warning-msg">{{ warning }}</div>
         <div v-if="error" class="error-msg">{{ error }}</div>
       </template>
     </div>
@@ -109,6 +110,7 @@
             </button>
             <span class="assembly-id">#{{ assembly.id }}</span>
           </div>
+          <div v-if="draftNamePreview && !isFixed" class="name-preview">Превью названия: {{ draftNamePreview }}</div>
           <div class="save-row">
             <button class="btn-secondary btn-small" @click="openModulePicker" :disabled="isFixed">📦 Вставить модуль</button>
           </div>
@@ -140,7 +142,7 @@
           <fieldset v-show="globalExpanded" :disabled="isFixed" class="global-fieldset">
             <div class="global-grid global-grid-3">
               <div class="global-col">
-                <ExdFilter :all-options="[]" @update:modelValue="onExdChange" @update:description="onExdDescription" />
+                <ExdFilter :all-options="[]" @update:modelValue="onExdChange" @update:exactId="onExdExact" @update:selection="onExdSelection" @update:description="onExdDescription" />
               </div>
               <div class="global-col">
                 <ClimateFilter @update:temps="onClimateChange" />
@@ -206,6 +208,7 @@
               </div>
 
               <div class="actions">
+                <button v-if="recommendationContext" class="btn-ghost" @click="openRecommendation">💡 Рекомендация</button>
                 <button class="btn-primary" @click="runFilter" :disabled="filtering || isFixed">
                   {{ filtering ? 'Подбор...' : '🔍 Подобрать' }}
                 </button>
@@ -303,11 +306,24 @@
         </div>
       </div>
     </div>
+
+    <!-- Модалка рекомендации по выбору -->
+    <div v-if="recModal.open" class="modal-backdrop" @click.self="closeRecommendation">
+      <div class="rec-modal">
+        <div class="rec-modal-head">
+          <h3>{{ recModal.title || 'Рекомендация' }}</h3>
+          <button class="modal-x" @click="closeRecommendation">✕</button>
+        </div>
+        <div class="rec-modal-body markdown-body" v-html="recModal.html"></div>
+      </div>
+    </div>
   </div>
 </template>
 
 <script>
 import api from '@/shared/api'
+import { marked } from 'marked'
+import DOMPurify from 'dompurify'
 import ClimateFilter from '@/shared/components/ClimateFilter.vue'
 import ExdFilter from '@/shared/components/ExdFilter.vue'
 
@@ -321,7 +337,8 @@ export default {
       selectedEquipmentTypeId: null,
       assembly: null,
       selectedComponentId: null,
-      globalReqs: { temp_min: null, temp_max: null, exd: null, ip: null },
+      globalReqs: { temp_min: null, temp_max: null, climate_selection: null, exd: null, exd_exact_id: null, exd_selection: null, ip: null },
+      globalSaveTimer: null,
       ipOptions: [],
       globalExpanded: true,
       exdDescription: '',
@@ -331,6 +348,7 @@ export default {
       modules: [],
       showModulePicker: false,
       selectedModuleId: null,
+      recModal: { open: false, title: '', html: '' },
       ownReqs: {},
       cascadeReqs: {},
       filterSchema: null,
@@ -341,6 +359,7 @@ export default {
       filtering: false,
       selecting: null,
       error: '',
+      warning: '',
       bom: null,
       bomLoading: false,
       recomputingDerivations: false,
@@ -379,13 +398,15 @@ export default {
       const g = this.globalReqs || {}
       const out = []
       const temp = []
-      if (g.climate_designation) temp.push(g.climate_designation)
+      const cs = g.climate_selection || {}
+      if (cs.designation || g.climate_designation) temp.push(cs.designation || g.climate_designation)
       if (g.temp_min != null || g.temp_max != null) {
         temp.push(`${g.temp_min ?? '…'}…${g.temp_max ?? '…'} °C`)
       }
       if (temp.length) out.push({ label: 'Климат', value: temp.join(' · ') })
       if (g.exd != null) {
-        const v = this.exdDescription || (Array.isArray(g.exd) ? `задано (${g.exd.length})` : 'задано')
+        const sel = g.exd_selection || {}
+        const v = sel.description || this.exdDescription || (Array.isArray(g.exd) ? `задано (${g.exd.length})` : 'задано')
         out.push({ label: 'Взрывозащита', value: v })
       }
       if (g.ip != null) {
@@ -409,6 +430,40 @@ export default {
     selectedComponent() {
       if (!this.flatTree.length || !this.selectedComponentId) return null
       return this.flatTree.find(n => n.id === this.selectedComponentId) || null
+    },
+    recommendationContext() {
+      const c = this.selectedComponent
+      if (!c || !c.equipment_type_code) return null
+      // Источник — ближайший предок, не являющийся слотом (слоты — промежуточные
+      // «группы компонентов», а не устройство-источник).
+      let source = null
+      let cur = c
+      while (cur.parent != null) {
+        const p = this.flatTree.find(n => n.id === cur.parent)
+        if (!p) break
+        if (!this.isSlot(p)) { source = p; break }
+        cur = p
+      }
+      return {
+        source_type: source ? (source.equipment_type_code || null) : null,
+        target_type: c.equipment_type_code,
+      }
+    },
+    // Превью будущего имени черновика: «{model_code главного} (черновик)».
+    // Номер ASM-… не тратится до закрепления.
+    draftNamePreview() {
+      if (!this.assembly) return ''
+      const code = this.assembly.main_equipment_type_code
+      let main = null
+      if (code) {
+        main = this.flatTree.find(n => n.equipment_type_code === code && n.included !== false)
+      }
+      if (!main) {
+        main = this.flatTree.find(n => n.equipment_type_code && !this.isSlot(n) && n.included !== false)
+      }
+      if (!main) return ''
+      const mc = this.skuCode(main)
+      return mc ? `${mc} (черновик)` : ''
     },
     selectionNodes() {
       return this.flatTree.filter(n => !!n.equipment_type_code && !this.isSlot(n))
@@ -503,7 +558,9 @@ export default {
         this.assembly = data
         this.assemblyName = data.name || this.assemblyName
         this.globalReqs = {
-          temp_min: null, temp_max: null, exd: null, ip: null,
+          temp_min: null, temp_max: null, climate_selection: null,
+          exd: null, exd_exact_id: null,
+          exd_selection: null, ip: null,
           ...(data.global_requirements || {}),
         }
         this.selectedComponentId = null
@@ -574,10 +631,19 @@ export default {
     async fixateAssembly() {
       if (!this.assembly || this.isFixed) return
       this.fixating = true
+      this.warning = ''
       try {
-        await api.post(`/configurator/assemblies/${this.assembly.id}/fixate/`, {})
+        const { data } = await api.post(`/configurator/assemblies/${this.assembly.id}/fixate/`, {})
         this.bom = null
-        this.refreshAssembly()
+        if (data.reused) {
+          // Такая сборка уже закреплена — переиспользуем существующую.
+          this.warning = `Такая сборка уже существует — использована существующая #${data.id} («${data.name}»).`
+          await this.loadAssembly(data.id)
+          if (this.isEditing) this.$router.replace(`/selector/complex/${data.id}`)
+        } else {
+          this.assemblyName = data.name || this.assemblyName
+          await this.refreshAssembly()
+        }
       } catch (e) {
         this.error = e.response?.data?.error || e.displayMessage || 'Ошибка закрепления'
       } finally { this.fixating = false }
@@ -632,7 +698,7 @@ export default {
     },
 
     nodeLabel(node) {
-      let label = node.equipment_type_name || node.label || 'Группа'
+      let label = node.equipment_type_name || node.composition_group_name || node.label || 'Группа'
       if (node.assembly_ref_name) {
         label = `📦 ${node.assembly_ref_name}`
       }
@@ -702,15 +768,35 @@ export default {
       if (temps) {
         this.globalReqs.temp_min = temps.min_temp ?? null
         this.globalReqs.temp_max = temps.max_temp ?? null
-        this.globalReqs.climate_designation = temps.designation || null
+        this.globalReqs.climate_selection = {
+          zone_id: temps.zone_id ?? null,
+          zone_code: temps.zone_code ?? null,
+          zone_name: temps.zone_name ?? null,
+          placement_id: temps.placement_id ?? null,
+          placement_code: temps.placement_code ?? null,
+          condition_id: temps.condition_id ?? null,
+          designation: temps.designation ?? null,
+          min_temp_extremal: temps.min_temp_extremal ?? null,
+          max_temp_extremal: temps.max_temp_extremal ?? null,
+          manual: !!temps.manual,
+        }
       } else {
         this.globalReqs.temp_min = null
         this.globalReqs.temp_max = null
+        this.globalReqs.climate_selection = null
       }
       this.saveGlobalReqs()
     },
     onExdChange(exdIds) {
       this.globalReqs.exd = exdIds && exdIds.length ? exdIds : null
+      this.saveGlobalReqs()
+    },
+    onExdExact(exactId) {
+      this.globalReqs.exd_exact_id = exactId ?? null
+      this.saveGlobalReqs()
+    },
+    onExdSelection(selection) {
+      this.globalReqs.exd_selection = selection ?? null
       this.saveGlobalReqs()
     },
     onExdDescription(v) {
@@ -721,13 +807,19 @@ export default {
       this.globalReqs.ip = (raw === '' || raw == null) ? null : Number(raw)
       this.saveGlobalReqs()
     },
-    async saveGlobalReqs() {
+    saveGlobalReqs() {
       if (!this.assembly || this.isFixed) return
-      try {
-        await api.patch(`/configurator/assemblies/${this.assembly.id}/`, {
-          global_requirements: this.globalReqs,
-        })
-      } catch (e) { console.warn('Save global', e) }
+      const assemblyId = this.assembly.id
+      // Дебаунс: onExdChange/onExdExact/onExdSelection (и другие глобальные
+      // поля) срабатывают подряд — сливаем в один PATCH.
+      clearTimeout(this.globalSaveTimer)
+      this.globalSaveTimer = setTimeout(async () => {
+        try {
+          await api.patch(`/configurator/assemblies/${assemblyId}/`, {
+            global_requirements: this.globalReqs,
+          })
+        } catch (e) { console.warn('Save global', e) }
+      }, 150)
     },
 
     // ── Компонент ──
@@ -754,6 +846,23 @@ export default {
           status: data.status,
           group_type: data.group_type,
         })
+
+        // XOR: при включении варианта выключаем остальных братьев/сестёр.
+        if (included && this.isXorChild(node)) {
+          const siblings = this.flatTree.filter(n => n.parent === node.parent && n.id !== node.id)
+          for (const sib of siblings) {
+            if (sib.included !== false) {
+              const sibResp = await api.patch(`/configurator/components/${sib.id}/requirements/`, { included: false })
+              this._updateNode(this.assembly.components, {
+                id: sib.id,
+                included: sibResp.data.included,
+                status: sibResp.data.status,
+                group_type: sibResp.data.group_type,
+              })
+            }
+          }
+        }
+
         if (!included && this.selectedComponentId === node.id) {
           this.filterResults = null
           this.filterSchema = null
@@ -763,6 +872,14 @@ export default {
 
     isRequired(node) {
       return node.group_type === 'required'
+    },
+
+    // Узел — вариант XOR-группы (родитель имеет group_type='xor'): включение
+    // одного варианта выключает остальные.
+    isXorChild(node) {
+      if (node.parent == null) return false
+      const parent = this.flatTree.find(n => n.id === node.parent)
+      return !!(parent && parent.group_type === 'xor')
     },
 
     isSlot(node) {
@@ -863,6 +980,27 @@ export default {
       } finally { this.filtering = false }
     },
 
+    async openRecommendation() {
+      const ctx = this.recommendationContext
+      if (!ctx) return
+      const params = new URLSearchParams({ target_type: ctx.target_type })
+      if (ctx.source_type) params.set('source_type', ctx.source_type)
+      try {
+        const { data } = await api.get(`/configurator/recommendation/?${params.toString()}`)
+        this.recModal = {
+          open: true,
+          title: data.title || '',
+          html: DOMPurify.sanitize(marked.parse(data.text || '') || ''),
+        }
+      } catch (e) {
+        this.error = 'Рекомендация не найдена'
+      }
+    },
+
+    closeRecommendation() {
+      this.recModal.open = false
+    },
+
     toggleCompat() {
       this.compatExpanded = !this.compatExpanded
     },
@@ -930,11 +1068,12 @@ h3 { margin: 0 0 8px; font-size: 1rem; }
 .tree-panel {
   width: 280px; min-width: 220px; background: #f8f8f8; border: 1px solid #e0e0e0;
   border-radius: 8px; padding: 12px; overflow-y: auto;
+  display: flex; flex-direction: column; max-height: calc(100vh - 140px);
 }
 .tree-panel .actions { flex-wrap: wrap; }
 .detail-panel { flex: 1; min-width: 0; }
 
-.tree { list-style: none; padding: 0; margin: 0; }
+.tree { list-style: none; padding: 0; margin: 0; overflow-y: auto; min-height: 0; flex: 1 1 auto; }
 .tree-node {
   padding: 4px 6px; cursor: pointer; border-radius: 4px; font-size: 0.82rem;
   border-left: 3px solid #3b82f6; margin: 4px 0; background: #fff;
@@ -1043,9 +1182,11 @@ h3 { margin: 0 0 8px; font-size: 1rem; }
 .hint { color: #888; font-size: 0.85rem; padding: 12px 0; }
 .relaxed-note { background: #fff3cd; padding: 8px 12px; border-radius: 4px; font-size: 0.85rem; margin: 8px 0; }
 .error-msg { background: #fee; color: #c00; padding: 10px 16px; border-radius: 6px; margin: 12px 0; }
+.warning-msg { background: #fff8e1; color: #8a6d3b; padding: 10px 16px; border-radius: 6px; margin: 12px 0; border: 1px solid #f0c36d; }
 .progress-line { font-size: 0.9rem; color: #333; margin: 4px 0 8px; }
 .save-row { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
 .name-input { padding: 5px 8px; border: 1px solid #ccc; border-radius: 4px; font-size: 0.85rem; flex: 1; min-width: 0; }
+.name-preview { font-size: 0.78rem; color: #888; margin: 2px 0 6px; }
 .assembly-id { font-size: 0.75rem; color: #999; }
 .modal-backdrop { position: fixed; inset: 0; background: rgba(0,0,0,.35); display: flex; align-items: center; justify-content: center; z-index: 50; }
 .module-modal { background: #fff; padding: 20px; border-radius: 8px; min-width: 360px; display: flex; flex-direction: column; gap: 12px; }
@@ -1058,4 +1199,21 @@ h3 { margin: 0 0 8px; font-size: 1rem; }
 .bom-item-name { display: flex; flex-direction: column; gap: 2px; }
 .bom-item-type { font-size: 0.75rem; color: #888; }
 .bom-total { margin-top: 8px; font-size: 0.85rem; color: #555; }
+
+.btn-ghost { padding: 6px 12px; border: 1px solid #cbd5e1; border-radius: 5px; background: #f8fafc; color: #334155; cursor: pointer; font-size: 0.85rem; }
+.btn-ghost:hover { background: #eef2ff; border-color: #93c5fd; }
+.rec-modal { background: #fff; border-radius: 10px; width: min(760px, 94vw); max-height: 86vh; display: flex; flex-direction: column; overflow: hidden; }
+.rec-modal-head { display: flex; align-items: center; justify-content: space-between; padding: 14px 18px; border-bottom: 1px solid #eee; }
+.rec-modal-head h3 { margin: 0; font-size: 1.05rem; }
+.modal-x { border: none; background: transparent; font-size: 1.1rem; cursor: pointer; color: #888; }
+.rec-modal-body { padding: 16px 20px; overflow-y: auto; font-size: 0.88rem; line-height: 1.55; color: #333; }
+.markdown-body h1, .markdown-body h2, .markdown-body h3 { margin: 14px 0 6px; }
+.markdown-body h1 { font-size: 1.2rem; }
+.markdown-body h2 { font-size: 1.05rem; }
+.markdown-body h3 { font-size: 0.95rem; }
+.markdown-body ul, .markdown-body ol { margin: 6px 0; padding-left: 22px; }
+.markdown-body p { margin: 6px 0; }
+.markdown-body table { border-collapse: collapse; margin: 8px 0; font-size: 0.8rem; }
+.markdown-body th, .markdown-body td { border: 1px solid #e0e0e0; padding: 4px 8px; text-align: left; }
+.markdown-body code { background: #f1f5f9; padding: 1px 5px; border-radius: 3px; font-size: 0.82em; }
 </style>
