@@ -70,6 +70,35 @@ def resolve_derivation_params(
         {target_param: value} — значения, проброшенные из источника. Пустой dict,
         если правил для пары нет или ни одно не сработало.
     """
+    params, _ = resolve_derivation_params_detailed(
+        source_type=source_type,
+        target_type=target_type,
+        source_specs=source_specs,
+        product_id=product_id,
+        global_specs=global_specs,
+        own_specs=own_specs,
+        composition_group_id=composition_group_id,
+    )
+    return params
+
+
+def resolve_derivation_params_detailed(
+    source_type,
+    target_type,
+    source_specs: dict,
+    product_id: Optional[int] = None,
+    global_specs: Optional[dict] = None,
+    own_specs: Optional[dict] = None,
+    composition_group_id: Optional[int] = None,
+) -> tuple[dict, dict]:
+    """То же, что resolve_derivation_params, но плюс происхождение значений.
+
+    Returns:
+        (params, sources)
+        params  — {target_param: value};
+        sources — {target_param: {rule_id, rule_code, source_type, source_scope,
+                   source_field, transform_mode}} — каким правилом получено значение.
+    """
     if source_type is None:
         # Глобальные/константные правила без привязки к родителю:
         # действуют для любого источника (scope global / constant).
@@ -113,6 +142,7 @@ def resolve_derivation_params(
     context["own"] = own_specs
 
     params: dict[str, object] = {}
+    sources: dict[str, dict] = {}
     for rule in rules:
         # Условие срабатывания (грамматика when)
         if rule.condition and not evaluate_condition(rule.condition, context):
@@ -120,9 +150,19 @@ def resolve_derivation_params(
         if not rule.target_param:
             continue
 
+        descriptor = {
+            'rule_id': rule.pk,
+            'rule_code': rule.code,
+            'source_type': source_type.code if source_type is not None else None,
+            'source_scope': rule.source_scope,
+            'source_field': rule.source_product_field or '',
+            'transform_mode': rule.transform_mode,
+        }
+
         # Константа: источник не нужен — прямо фиксированное значение.
         if rule.transform_mode == "constant":
             params[rule.target_param] = rule.transform_config
+            sources[rule.target_param] = descriptor
             continue
 
         # Цепочка условий: первая сработавшая ветка отдаёт значение.
@@ -130,6 +170,7 @@ def resolve_derivation_params(
             val = _apply_switch(rule.transform_config, context)
             if val is not None:
                 params[rule.target_param] = val
+                sources[rule.target_param] = descriptor
             continue
 
         source_dict = _scope_dict(
@@ -139,8 +180,17 @@ def resolve_derivation_params(
         if value is None:
             continue
         params[rule.target_param] = _apply_transform(rule, value, context)
+        sources[rule.target_param] = descriptor
 
-    return _json_safe(params)
+    return _json_safe(params), sources
+
+
+def component_source_context(component: ComponentRequirement) -> tuple[dict, Optional[int], dict]:
+    """Контекст компонента-источника каскада: (source_specs, product_id, own_specs)."""
+    source_specs = component.selected_product_specs or {}
+    product_id = _component_product_id(component)
+    own_specs = component.own_requirements or {}
+    return source_specs, product_id, own_specs
 
 
 def _json_safe(value):

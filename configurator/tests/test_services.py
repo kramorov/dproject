@@ -938,3 +938,163 @@ class RecomputeDerivationsTest(unittest.TestCase):
         self.assertEqual(child.cascade_params.get('thread_size'), 'NEW')
         self.assertEqual(child.status, 'requirements_filled')
         self.assertEqual(child.own_requirements, {'body_material': 'нерж'})
+
+
+# ═══════════════════════════════════════════════════════════════════
+# 8. Provenance (происхождение требований — вычисляется на лету)
+# ═══════════════════════════════════════════════════════════════════
+
+class ProvenanceTest(unittest.TestCase):
+    """Тесты build_requirement_sources и requirement_sources в сериализаторе."""
+
+    def setUp(self):
+        import time
+        self._ts = time.time()
+        self.lsb_et = EquipmentType.objects.get(code='lsb')
+        self.cg_et = EquipmentType.objects.get(code='cable-gland')
+        self.cg = CompositionGroup.objects.get(code='pa-kit', is_active=True)
+        self.assembly = AssemblyRequirements.objects.create(
+            composition_group=self.cg, status='draft',
+            global_requirements={'temp_min': -40, 'ip': 5},
+        )
+        self.sku, _ = SKU.objects.get_or_create(
+            code='test-provenance-sku', defaults={'name': 'Test Provenance SKU'},
+        )
+        self._cleanup_rules = []
+
+    def tearDown(self):
+        for rule in self._cleanup_rules:
+            try:
+                rule.delete()
+            except Exception:
+                pass
+        try:
+            self.assembly.delete()
+        except Exception:
+            pass
+
+    def _rule(self, **kwargs):
+        kwargs.setdefault('is_active', True)
+        kwargs.setdefault('code', f"provenance-{len(self._cleanup_rules)}-{self._ts}")
+        rule = DerivationRule.objects.create(**kwargs)
+        self._cleanup_rules.append(rule)
+        return rule
+
+    def _parent_child(self):
+        parent = ComponentRequirement.objects.create(
+            assembly=self.assembly, equipment_type=self.lsb_et,
+            path='1', level=1, order=1,
+            selected_sku=self.sku,
+            selected_product_specs={'name': 'LSB-Test'},
+        )
+        child = ComponentRequirement.objects.create(
+            assembly=self.assembly, equipment_type=self.cg_et,
+            parent=parent, path='1/1', level=2, order=2,
+            cascade_params={'thread_size': 'LSB-Test'},
+        )
+        return parent, child
+
+    def test_own_requirement_source(self):
+        from configurator.services.provenance import build_requirement_sources
+        _p, child = self._parent_child()
+        child.own_requirements = {'body_material': 'нерж'}
+        child.save(update_fields=['own_requirements'])
+        src = build_requirement_sources(child)
+        self.assertEqual(src['body_material']['source'], 'own')
+        self.assertEqual(src['body_material']['value'], 'нерж')
+
+    def test_global_rule_source(self):
+        from configurator.services.provenance import build_requirement_sources
+        self._rule(
+            source_type=None, target_type=self.cg_et,
+            source_scope='global', source_product_field='ip',
+            target_param='ip_id', transform_mode='copy',
+        )
+        _p, child = self._parent_child()
+        src = build_requirement_sources(child)
+        self.assertEqual(src['ip_id']['source'], 'global')
+        self.assertEqual(src['ip_id']['value'], 5)
+        self.assertEqual(src['ip_id']['detail']['source_field'], 'ip')
+        self.assertTrue(src['ip_id']['detail']['rule_code'])
+
+    def test_derivation_source_points_to_rule(self):
+        from configurator.services.provenance import build_requirement_sources
+        rule = self._rule(
+            source_type=self.lsb_et, target_type=self.cg_et,
+            source_product_field='name', target_param='thread_size',
+        )
+        _p, child = self._parent_child()
+        src = build_requirement_sources(child)
+        self.assertEqual(src['thread_size']['source'], 'derivation')
+        detail = src['thread_size']['detail']
+        self.assertEqual(detail['rule_code'], rule.code)
+        self.assertEqual(detail['source_scope'], 'product')
+        self.assertEqual(detail['source_field'], 'name')
+        self.assertEqual(detail['source_type'], 'lsb')
+
+    def test_own_overrides_global_and_derivation(self):
+        from configurator.services.provenance import build_requirement_sources
+        self._rule(
+            source_type=None, target_type=self.cg_et,
+            source_scope='global', source_product_field='ip',
+            target_param='ip_id', transform_mode='copy',
+        )
+        self._rule(
+            source_type=self.lsb_et, target_type=self.cg_et,
+            source_product_field='name', target_param='thread_size',
+        )
+        _p, child = self._parent_child()
+        child.own_requirements = {'ip_id': 9, 'thread_size': 'OWN'}
+        child.save(update_fields=['own_requirements'])
+        src = build_requirement_sources(child)
+        self.assertEqual(src['ip_id']['source'], 'own')
+        self.assertEqual(src['ip_id']['value'], 9)
+        self.assertEqual(src['thread_size']['source'], 'own')
+        self.assertEqual(src['thread_size']['value'], 'OWN')
+
+    def test_live_recalc_reflects_rule_change(self):
+        """Происхождение вычисляется на лету: новая версия правила видна сразу."""
+        from configurator.services.provenance import build_requirement_sources
+        rule = self._rule(
+            source_type=self.lsb_et, target_type=self.cg_et,
+            source_product_field='name', target_param='thread_size',
+        )
+        _p, child = self._parent_child()
+        self.assertEqual(
+            build_requirement_sources(child)['thread_size']['detail']['rule_code'],
+            rule.code,
+        )
+        rule.is_active = False
+        rule.save(update_fields=['is_active'])
+        src = build_requirement_sources(child)
+        self.assertEqual(src['thread_size']['source'], 'derivation')
+        self.assertIsNone(src['thread_size']['detail'].get('rule_code'))
+        self.assertEqual(src['thread_size']['detail'].get('note'), 'активное правило не найдено')
+
+    def test_local_derivation_engine_matches_filter_params(self):
+        """param_sources фильтра содержит те же значения, что filters_applied."""
+        from configurator.services.filter_engine import filter_by_requirements
+        self._rule(
+            source_type=None, target_type=self.cg_et,
+            source_scope='global', source_product_field='temp_min',
+            target_param='work_temp_min', transform_mode='copy',
+        )
+        _p, child = self._parent_child()
+        child.own_requirements = {'work_temp_max': 60}
+        child.save(update_fields=['own_requirements'])
+        res = filter_by_requirements(child)
+        ps = res.get('param_sources') or {}
+        self.assertEqual(ps.get('work_temp_min', {}).get('source'), 'global')
+        self.assertEqual(ps.get('work_temp_max', {}).get('source'), 'own')
+
+    def test_serializer_exposes_requirement_sources(self):
+        from configurator.api.serializers import ComponentRequirementSerializer
+        self._rule(
+            source_type=self.lsb_et, target_type=self.cg_et,
+            source_product_field='name', target_param='thread_size',
+        )
+        _p, child = self._parent_child()
+        data = ComponentRequirementSerializer(child).data
+        self.assertIn('requirement_sources', data)
+        self.assertEqual(data['requirement_sources']['thread_size']['source'], 'derivation')
+

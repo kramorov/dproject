@@ -187,7 +187,7 @@
                 <div class="field" v-for="field in filterSchema.fields" :key="field.param_name">
                   <label>
                     {{ field.label }}
-                    <span v-if="isDerived(field)" class="derived-badge" title="Подставлено автоматически — можно изменить">авто</span>
+                    <span v-if="fieldSourceBadge(field)" class="derived-badge" :title="fieldSourceTitle(field)">{{ fieldSourceBadge(field) }}</span>
                   </label>
                   <select v-if="field.options && field.options.length"
                           :value="effectiveValue(field)"
@@ -351,6 +351,7 @@ export default {
       recModal: { open: false, title: '', html: '' },
       ownReqs: {},
       cascadeReqs: {},
+      requirementSources: {},
       filterSchema: null,
       filterResults: null,
       compatExpanded: false,
@@ -679,6 +680,7 @@ export default {
       this.selectedComponentId = null
       this.ownReqs = {}
       this.cascadeReqs = {}
+      this.requirementSources = {}
       this.filterSchema = null
       this.filterResults = null
       this.error = ''
@@ -827,6 +829,7 @@ export default {
       this.selectedComponentId = node.id
       this.ownReqs = { ...(node.own_requirements || {}) }
       this.cascadeReqs = { ...(node.cascade_params || {}) }
+      this.requirementSources = { ...(node.requirement_sources || {}) }
       this.filterResults = node.filter_results || null
       this._syncCompatExpanded()
       this.filterSchema = null
@@ -897,6 +900,42 @@ export default {
       return hasCascade && !hasOwn
     },
 
+    // Бейдж источника значения: «авто» (правило каскада) или «глоб.»
+    // (глобальное требование сборки). Явное own-требование без бейджа.
+    fieldSourceBadge(field) {
+      const k = field.param_name
+      const src = this.requirementSources && this.requirementSources[k]
+      if (src) {
+        if (src.source === 'own') return ''
+        if (src.source === 'global') return 'глоб.'
+        if (src.source === 'derivation') return 'авто'
+      }
+      return this.isDerived(field) ? 'авто' : ''
+    },
+
+    fieldSourceTitle(field) {
+      const k = field.param_name
+      const src = this.requirementSources && this.requirementSources[k]
+      if (!src) {
+        return 'Подставлено автоматически — можно изменить'
+      }
+      const d = src.detail || {}
+      if (src.source === 'own') return 'Задано в фильтре'
+      const rule = d.rule_code ? ` (правило ${d.rule_code})` : ''
+      if (src.source === 'global') {
+        if (d.rule_code) {
+          return `Глобальное требование сборки через правило ${d.rule_code}: ${d.source_field || ''}`.trim()
+        }
+        return `Глобальное требование сборки: ${d.source_field || k}`
+      }
+      if (src.source === 'derivation') {
+        const scopeLabel = { product: 'из продукта', own: 'из фильтра родителя', global: 'из глобальных' }[d.source_scope] || d.source_scope || ''
+        const origin = d.source_type ? `${d.source_type}.${d.source_field || ''}` : (d.source_field || '')
+        return `Проброшено${scopeLabel ? ' ' + scopeLabel : ''}${origin ? ': ' + origin : ''}${rule}`
+      }
+      return 'Подставлено автоматически — можно изменить'
+    },
+
     isNumeric(field) {
       // Числовые фильтры (kv_min/kv_max, temp_min/temp_max, gte/lte) — number-input,
       // а не select со значениями каталога.
@@ -911,8 +950,10 @@ export default {
       const own = this.ownReqs[k]
       if (own !== undefined && own !== null && own !== '') return own
       const c = this.cascadeReqs[k]
-      if (c === undefined || c === null || c === '') return null
-      return c
+      if (c !== undefined && c !== null && c !== '') return c
+      const src = this.requirementSources && this.requirementSources[k]
+      if (src && src.value !== undefined && src.value !== null && src.value !== '') return src.value
+      return null
     },
 
     // Опции селекта + текущее значение, если его нет в каталоге (иначе
@@ -965,6 +1006,7 @@ export default {
           { own_requirements: clean }
         )
         this._updateNode(this.assembly.components, data)
+        this.requirementSources = { ...(data.requirement_sources || {}) }
       } catch (e) { console.warn('Save reqs', e) }
     },
 

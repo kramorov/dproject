@@ -56,14 +56,14 @@ django.setup()
 # ── Импорт тестов ──
 from configurator.tests.test_services import (
     RegistryTest, ExpanderTest, ResolverTest, FilterEngineTest, CascadeTest,
-    DerivationRuleExtendedTest, RecomputeDerivationsTest,
+    DerivationRuleExtendedTest, RecomputeDerivationsTest, ProvenanceTest,
 )
 
 if __name__ == '__main__':
     verbose = '-v' in sys.argv
     loader = unittest.TestLoader()
     suite = unittest.TestSuite()
-    for tc in [RegistryTest, ExpanderTest, ResolverTest, FilterEngineTest, CascadeTest, DerivationRuleExtendedTest, RecomputeDerivationsTest]:
+    for tc in [RegistryTest, ExpanderTest, ResolverTest, FilterEngineTest, CascadeTest, DerivationRuleExtendedTest, RecomputeDerivationsTest, ProvenanceTest]:
         suite.addTests(loader.loadTestsFromTestCase(tc))
 
     verbosity = 2 if verbose else 1

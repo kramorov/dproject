@@ -1,69 +1,60 @@
-# Handoff — 2026-12-21 (Derivation Rules: пропажа правил в редакторе + пересчёт каскада)
+# Handoff — 2026-12-21 (Derivation Rules: пагинация, каскад, provenance)
 
-Канон данных — `db.sqlite3`. Документы: `derivation-rules.md` (§19), `SESSION.md`,
-`AGENTS.md` (актуализирован под фактическую структуру проекта).
+Канон данных — `db.sqlite3`. Документы: `derivation-rules.md` (§19, §20),
+`SESSION.md`, `AGENTS.md`.
 
 ## Сделано в этой сессии
 
-1. **AGENTS.md актуализирован** под реальную структуру: Django-проект в корне
-   (`manage.py`, `djangoProject1/`, приложения в корне), фронт — `frontend/`
-   (Vue 3 + Vite SPA), `nuxt-app/` заморожен; зафиксированы технические долги
-   (пагинация админ-эндпоинтов, `fields='__all__'`, прямые axios и т.п.);
-   добавлено правило синхронизации между сессиями (п. 5 протокола Fleet).
-2. **Найдена причина «исчезнувших» правил в `/admin/pipeline-config` → Derivation Rules.**
-   Правила не удалялись: `GET /api/configurator/admin/derivation-rules/`
-   пагинировался (`PAGE_SIZE = 15`) и сортировкой `source_type__code` первыми
-   отдавал null-source (глобальные) правила. Фронт разворачивал только `results`
-   первой страницы → в дереве были только глобальные (15 из 23), все правила с
-   `source_type` (directional-valve, lsb) — на страницах 2–3.
-3. **Фикс пагинации** (`configurator/api/admin_views.py`):
-   - `DerivationRuleViewSet.pagination_class = None` (редактор получает все 42 правила);
-   - `EquipmentTypeParameterViewSet.pagination_class = None` (82 параметра, а не 15).
-4. **Фикс проброса при смене глобальных требований** (`configurator/api/views.py`,
-   `AssemblyDetailView.patch`): при `PATCH` с `global_requirements` для draft-сборки
-   вызывается `recompute_all_derivations(assembly)`, затем `resolve_all_components`.
-   Раньше пересчитывались только `effective_requirements`, а `cascade_params`
-   потомков оставались устаревшими (например, `pipe_material_id` от глобального
-   правила, которое уже не должно срабатывать). Для `fixed` каскад не трогаем.
+1. **Пагинация редактора правил** (`configurator/api/admin_views.py`):
+   `DerivationRuleViewSet.pagination_class = None` (42 правила вместо 15),
+   `EquipmentTypeParameterViewSet.pagination_class = None` (82 параметра).
+   Причина «исчезнувших» правил: DRF `PAGE_SIZE = 15`, фронт читал только
+   `results` первой страницы.
+2. **Пересчёт каскада при смене global_requirements** (`configurator/api/views.py`,
+   `AssemblyDetailView.patch`): для draft-сборки `recompute_all_derivations` +
+   `resolve_all_components` (у fixed каскад не трогаем).
+3. **Происхождение требований (provenance), вычисляется на лету** (§20):
+   - `configurator/services/cascade.py`: `resolve_derivation_params_detailed`
+     (params + sources), `component_source_context`;
+     `resolve_derivation_params` — прежняя обёртка.
+   - `configurator/services/provenance.py` (новый): `build_requirement_sources`
+     (приоритет own > global > derivation, с кэшем в рамках запроса).
+   - `ComponentRequirementSerializer` → `requirement_sources` (read-only).
+   - `filter_engine.filter_by_requirements` → `filter_results.param_sources`.
+   - `frontend/src/pages/ComplexSelectionPage.vue`: бейдж «авто»/«глоб.» и
+     тултип с источником (правило, scope, поле, тип-источник); `effectiveValue`
+     видит глобальные значения.
+4. **AGENTS.md** актуализирован и закоммичен; `.codewhale/handoff.md` разблокирован
+   в `.gitignore` (`.codewhale/*` + `!.codewhale/handoff.md`).
 
 ## Проверено
 
-- `GET /api/configurator/admin/derivation-rules/` → 200, плоский список 42;
-  `equipment-type-parameters` → 200, список 82.
-- Смоук через HTTP API на копии БД: сборка (Exd, temp_min=-60) → подбор/выбор
-  клапана → у `fitting-thread-pipe` в `cascade_params` `pipe_material_id="4"`;
-  после `PATCH` глобалов (temp_min=-20, exd=['_none_']) в том же ответе
-  `cascade_params` без `pipe_material_id`, `effective_requirements.pipe_material_id=None`.
-- `python configurator/tests/runtests.py` — 48/48 OK (skipped=1).
+- `python configurator/tests/runtests.py` — 55/55 OK (skipped=1), добавлен
+  `ProvenanceTest` (7 тестов).
 - `python manage.py check` — no issues.
+- `npm run build` в `frontend/` — собрано.
+- Смоук на боевой БД (чтение): у `fitting-silencer` CR#5113
+  `requirement_sources` содержит derivation-записи с `rule_code` и global-записи
+  (`temp_min` через правило `global->fitting-silencer:temp_min`).
 
 ## Открытые хвосты
 
-- **Правила 32 и 33 (self-target directional-valve → directional-valve, constant
-  `actuation_id='1'`, `pneumatic_connection_id='2'`)** — каскад обходит только
-  потомков, сам компонент не обрабатывается; правила фактически мёртвые.
-  Нужно доменное решение: применять rules к self или заменить механизмом дефолтов.
-- **Правило 70** (null-source switch `temp_min ≤ -40 → pipe_material_id=4`) не видно
-  в дереве редактора: пустой `source_product_field`, а выборка в UI идёт по
-  точному совпадению поля из дерева (в фильтре правило работает).
-- Дубль правил 23 и 62 (`directional-valve.cable_gland_thread_id → cable-gland.thread_id`).
-- Условия правил 29/70 ссылаются на `global.exd_selection.*`, а селектор полей
-  условий на фронте знает только exd/ip/temp_min/temp_max.
-- `recompute_all_derivations` при изменении `cascade_params` сбрасывает выбор
-  потомка (`selected_sku`/`filter_results`) — после PATCH глобалов дочерние
-  компоненты нужно подобрать заново. Если это слишком агрессивно — переделать на
-  точечное обновление только затронутых ключей.
-- **Вопрос пользователя «куда делась верхняя часть окна — здесь и в браузере?»**
-  (шапка сайта/верх окна) остался неисследованным: правки фронта в этой сессии
-  не вносились (`git status` — только backend + db.sqlite3); dev-серверы 5173/8000
-  отвечали 200, Vite отдавал App.vue/Header.vue/TopMenu.vue/PipelineConfigPage.vue 200.
-  Нужно воспроизвести в браузере (шапка в App.vue → Header.vue, класс `.site-header`).
+- **Сценарная модель глобальных требований** (обсуждали, не реализовано):
+  каталог глобальных требований по CompositionGroup + условие применимости
+  (статическое — CG, динамическое — фактический состав сборки) + селектор
+  источника в карточке правила + левая панель по CG. См. обсуждение в чате.
+- Правила 32/33 (self-target directional-valve) — мёртвые, нужно доменное решение.
+- Правило 70 (пустой `source_product_field`) не видно в дереве редактора.
+- Дубль правил 23/62; условия 29/70 на `global.exd_selection.*` вне селектора условий.
+- `recompute_all_derivations` сбрасывает выбор потомка при изменении `cascade_params`.
+- Вопрос «куда делась верхняя часть окна» не исследован (правок фронта тогда не было).
 
 ## Git
 
-- Изменены: `configurator/api/admin_views.py`, `configurator/api/views.py`,
-  `.gitignore` (`.codewhale/*` + `!.codewhale/handoff.md`), `db.sqlite3`.
-- Новые: `AGENTS.md`, `tasks-2026-12-21.txt`, `.codewhale/handoff.md`.
-- `.codewhale/handoff.md` разблокирован в `.gitignore` и добавлен в git (`git add`).
-- `db.sqlite3` modified — изменения данных не делались (только чтение/копии);
-  файл был изменён до сессии.
+- Изменены: `configurator/api/serializers.py`, `configurator/services/cascade.py`,
+  `configurator/services/filter_engine.py`, `configurator/tests/runtests.py`,
+  `configurator/tests/test_services.py`, `frontend/src/pages/ComplexSelectionPage.vue`,
+  `SESSION.md`, `derivation-rules.md`, `.codewhale/handoff.md`.
+- Новый: `configurator/services/provenance.py`.
+- Ранее в этой сессии закоммичены `AGENTS.md`, фиксы пагинации/каскада,
+  документация (§19) и `.codewhale/handoff.md`.

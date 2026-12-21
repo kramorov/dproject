@@ -1003,3 +1003,29 @@ designation, manual}`. `temp_min`/`temp_max` остаются для фильт�
 - Правило 70 (пустой source_product_field) не видно в дереве редактора.
 - Дубль 23/62; условия 29/70 на `global.exd_selection.*` вне селектора условий.
 - Вопрос «куда делась верхняя часть окна» не исследован (правок фронта не было).
+---
+
+# SESSION — 2026-12-21 (Provenance требований: вычисляется на лету)
+
+## Сделано
+
+- `cascade.py`: `resolve_derivation_params_detailed` (params + sources),
+  `component_source_context`; `resolve_derivation_params` — прежняя обёртка.
+- `configurator/services/provenance.py`: `build_requirement_sources`
+  (own / global / derivation, приоритет own > global > derivation, с кэшем).
+- `ComponentRequirementSerializer` → `requirement_sources` (read-only).
+- `filter_engine.filter_by_requirements` → `filter_results.param_sources`.
+- `ComplexSelectionPage.vue`: бейдж «авто»/«глоб.» + тултип с источником
+  (правило, scope, поле, тип-источник); `effectiveValue` видит глобальные.
+
+## Проверено
+
+- `runtests.py` — 55/55 OK (skipped=1), `ProvenanceTest` (7 тестов).
+- `manage.py check` — no issues; `npm run build` — OK.
+- Смоук на боевой БД: `requirement_sources` у fitting-silencer заполнен.
+
+## Открытые хвосты
+
+- Сценарная модель глобальных требований (обсуждение) — не реализована.
+- Из прошлой сессии: правила 32/33, правило 70 в дереве, дубль 23/62,
+  условия на `global.exd_selection.*`, вопрос про верхнюю часть окна.

@@ -164,6 +164,13 @@ def filter_by_requirements(
 
     candidates = result.get('data', [])
     compatible = result.get('compatible_data', [])
+    from configurator.services.provenance import build_requirement_sources
+    try:
+        all_sources = build_requirement_sources(component)
+        param_sources = {k: v for k, v in all_sources.items() if k in params}
+    except Exception as exc:
+        logger.warning("filter_by_requirements: provenance skipped: %s", exc)
+        param_sources = {}
     component.filter_results = {
         'candidates': candidates,
         'compatible_candidates': compatible,
@@ -175,6 +182,7 @@ def filter_by_requirements(
         'relaxed': False,
         'relaxation_detail': '',
         'filters_applied': result.get('filters_applied', {}),
+        'param_sources': param_sources,
     }
     component.status = 'filtered'
     component.save(update_fields=['filter_results', 'status'])

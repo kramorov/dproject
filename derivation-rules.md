@@ -543,3 +543,51 @@ exact=0, а для отчёта «что заказано по параметр�
 - Дубль правил 23 и 62 (`directional-valve.cable_gland_thread_id → cable-gland.thread_id`).
 - Условия правил 29/70 используют `global.exd_selection.*`, а селектор полей
   условий на фронте знает только exd/ip/temp_min/temp_max.
+---
+
+## 20. Происхождение требований (provenance) — вычисляется на лету (2026-12-21)
+
+Решение пользователя: для каждого выставленного фильтра сохранять/показывать, откуда
+появилось значение — явное требование, наследование (правило: из продукта / из
+фильтра родителя / из глобальных), глобальное требование сборки. Снимок в БД не
+пишется — вычисляется при чтении («вычислять на лету»).
+
+### Что сделано
+
+- **`configurator/services/cascade.py`**: выделен
+  `resolve_derivation_params_detailed(...) -> (params, sources)`;
+  `resolve_derivation_params` остался прежним (обёртка, API не менялся).
+  `sources[target_param] = {rule_id, rule_code, source_type, source_scope,
+  source_field, transform_mode}`. Добавлен `component_source_context(component)`.
+- **`configurator/services/provenance.py`** (новый):
+  `build_requirement_sources(component, cache)` → `{param: {value, source, detail}}`,
+  приоритет `own > global > derivation` (как в фильтре/резолвере):
+  - `derivation` — `cascade_params` + дескриптор правила (пересчитывается по
+    предкам на лету; если активного правила нет — `detail.note` = «активное
+    правило не найдено»);
+  - `global` — сырые `global_requirements` сборки и результаты null-source
+    правил (`source_scope=global`, `rule_code` правила, если есть);
+  - `own` — `own_requirements` компонента.
+  Внутри сериализации дерева кэшируется по узлам/типам (`cache`), чтобы не
+  дёргать правила на каждый узел.
+- **`configurator/api/serializers.py`**: `ComponentRequirementSerializer` отдаёт
+  `requirement_sources` (read-only, передаётся в детей через `context`).
+- **`configurator/services/filter_engine.py`**: в `filter_results` добавлен
+  `param_sources` — provenance только применённых в подборе параметров.
+- **`frontend/src/pages/ComplexSelectionPage.vue`**: бейдж у поля вместо
+  безусловного «авто»: «авто» (derivation), «глоб.» (global); у `own` бейджа
+  нет. Тултип: «Проброшено из продукта: directional-valve.pneumatic_connection_thread_id
+  (правило …)», «Глобальное требование сборки…», «Задано в фильтре».
+  `effectiveValue` теперь видит и глобальные значения из `requirement_sources`.
+
+### Проверено
+
+- `python configurator/tests/runtests.py` — 55/55 OK (skipped=1), добавлен
+  `ProvenanceTest` (7 тестов: own, global-правило, derivation с rule_code,
+  приоритет own, живой пересчёт при отключении правила, `param_sources` фильтра,
+  `requirement_sources` в сериализаторе).
+- `python manage.py check` — no issues; `npm run build` — собрано.
+- Смоук на боевой БД (чтение): у `fitting-silencer` CR#5113
+  `requirement_sources` содержит derivation-записи с `rule_code`
+  (`directional-valve->fitting-silencer:thread_inner_outer_id`, …) и global-записи
+  (`temp_min` через правило `global->fitting-silencer:temp_min`).

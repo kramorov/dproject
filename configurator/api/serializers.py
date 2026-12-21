@@ -9,6 +9,7 @@ from assemblies.models import (
     AssemblyRequirements,
     ComponentRequirement,
 )
+from configurator.services.provenance import build_requirement_sources
 
 
 class ComponentRequirementSerializer(serializers.ModelSerializer):
@@ -20,6 +21,7 @@ class ComponentRequirementSerializer(serializers.ModelSerializer):
     assembly_ref_name = serializers.SerializerMethodField()
     group_type = serializers.SerializerMethodField()
     children = serializers.SerializerMethodField()
+    requirement_sources = serializers.SerializerMethodField()
 
     class Meta:
         model = ComponentRequirement
@@ -41,6 +43,7 @@ class ComponentRequirementSerializer(serializers.ModelSerializer):
             'own_requirements',
             'effective_requirements',
             'cascade_params',
+            'requirement_sources',
             'filter_results',
             'selected_sku',
             'selected_product_specs',
@@ -51,6 +54,7 @@ class ComponentRequirementSerializer(serializers.ModelSerializer):
         ]
         read_only_fields = [
             'id', 'effective_requirements', 'cascade_params',
+            'requirement_sources',
             'filter_results', 'selected_sku',
             'selected_product_specs', 'accessory_meta',
             'path', 'level',
@@ -86,7 +90,14 @@ class ComponentRequirementSerializer(serializers.ModelSerializer):
             children = obj._prefetched_children
         else:
             children = obj.children.all()
-        return ComponentRequirementSerializer(children, many=True).data
+        return ComponentRequirementSerializer(
+            children, many=True, context=self.context,
+        ).data
+
+    def get_requirement_sources(self, obj):
+        """Происхождение требований компонента (вычисляется на лету)."""
+        cache = self.context.setdefault('_requirement_sources_cache', {})
+        return build_requirement_sources(obj, cache=cache)
 
 
 class ComponentRequirementUpdateSerializer(serializers.ModelSerializer):
