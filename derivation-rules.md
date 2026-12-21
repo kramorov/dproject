@@ -591,3 +591,34 @@ exact=0, а для отчёта «что заказано по параметр�
   `requirement_sources` содержит derivation-записи с `rule_code`
   (`directional-valve->fitting-silencer:thread_inner_outer_id`, …) и global-записи
   (`temp_min` через правило `global->fitting-silencer:temp_min`).
+---
+
+## 21. Компактная карточка правила и порядок сортировки (2026-12-21)
+
+- **`DerivationRule.sorting_order`** (`IntegerField(default=0)`) — поле порядка
+  сортировки правил в списке; миграция `0028_derivationrule_sorting_order`
+  (применена к `db.sqlite3`).
+- **Редактор `PipelineConfigPage.vue` → Derivation Rules**:
+  - карточка правила стала компактнее: первая строка — сетка
+    `Source | Transform | Target | Target field` с подписями-заголовками над
+    селекторами; в `Source` — селектор поля источника, сгруппированный по
+    scope (`product`/`own`/`global`, для глобального узла + «без поля»);
+    `Transform` при `constant`/`function` показывает доп. селектор значения;
+  - вторая строка — `Группа | Приоритет | Порядок сортировки`;
+  - блоки `map` и `switch` вынесены под строку (показываются только для своих
+    режимов);
+  - `Condition` переименован в «Если», пояснение
+    «(применяется ко всему правилу; у switch — условия в ветках)» убрано в
+    попап по кнопке «?» рядом с подписью;
+  - в шапке списка правил — переключатель сортировки: «по приоритету»
+    (по убыванию priority, по умолчанию) и «по порядку» (по возрастанию
+    sorting_order, при равенстве — по priority);
+  - чекбокс `Active` оставлен в шапке карточки (для изменений, как просили).
+- `buildDerivationPayload` отправляет `sorting_order`; новые правила получают
+  `sorting_order: 0`.
+
+### Проверено
+
+- `python configurator/tests/runtests.py` — 55/55 OK (skipped=1).
+- `python manage.py check` — no issues; `npm run build` — собрано;
+  Vite отдаёт `PipelineConfigPage.vue` (200).

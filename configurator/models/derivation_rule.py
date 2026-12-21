@@ -124,6 +124,10 @@ class DerivationRule(models.Model):
         default=0,
         help_text="Приоритет при нескольких правилах на одну пару типов",
     )
+    sorting_order = models.IntegerField(
+        default=0,
+        help_text="Порядок сортировки правил в списке (отображение)",
+    )
     composition_group = models.ForeignKey(
         "ai_assistant.CompositionGroup",
         on_delete=models.SET_NULL,

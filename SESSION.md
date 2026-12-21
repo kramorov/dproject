@@ -1028,3 +1028,13 @@ designation, manual}`. `temp_min`/`temp_max` остаются для фильт�
 - Сценарная модель глобальных требований (обсуждение) — не реализована.
 - Из прошлой сессии: правила 32/33, правило 70 в дереве, дубль 23/62,
   условия на `global.exd_selection.*`.
+---
+
+# SESSION — 2026-12-21 (Компактная карточка DerivationRule + sorting_order)
+
+- `DerivationRule.sorting_order` + миграция `0028` (применена).
+- `PipelineConfigPage.vue`: строка Source–Transform–Target–Target field с
+  заголовками, вторая строка Группа–Приоритет–Порядок сортировки,
+  сортировка списка «по приоритету» / «по порядку», `Condition` → «Если»,
+  пояснение в попапе по «?», чекбокс Active оставлен.
+- Проверено: `runtests.py` 55/55 OK, `manage.py check` OK, `npm run build` OK.

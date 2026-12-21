@@ -319,7 +319,14 @@
           <div v-else>
             <div class="pane-head">
               <h3>Правила</h3>
-              <button class="btn-add" @click="addDerivationRuleForSelection">+ Add</button>
+              <div class="dr-head-actions">
+                <span class="dr-sort-label">Сортировка:</span>
+                <button type="button" class="btn-mode" :class="{ active: drSortMode === 'priority' }"
+                        @click="drSortMode = 'priority'">по приоритету</button>
+                <button type="button" class="btn-mode" :class="{ active: drSortMode === 'order' }"
+                        @click="drSortMode = 'order'">по порядку</button>
+                <button class="btn-add" @click="addDerivationRuleForSelection">+ Add</button>
+              </div>
             </div>
             <p class="hint">
               {{ sourceName(drSelection.sourceId) }} → {{ drSelection.scope }}.{{ drSelection.field }} → Target
@@ -338,16 +345,52 @@
                 <button class="btn-del" @click="deleteDerivationRule(d.id)">✕</button>
               </div>
 
-              <div class="dr-rule-row">
-                <label>Transform</label>
-                <select v-model="d.transform_mode" @change="onTransformModeChange(d)">
-                  <option v-for="tm in TRANSFORM_MODES" :key="tm.value" :value="tm.value">{{ tm.label }}</option>
-                </select>
-                <select v-if="d.transform_mode === 'function'" v-model="d.transform_config" class="cell-input dr-config">
-                  <option :value="null">— function —</option>
-                  <option v-for="fn in DERIVATION_FUNCTIONS" :key="fn" :value="fn">{{ fn }}</option>
-                </select>
-                <div v-else-if="d.transform_mode === 'map'" class="map-pairs">
+              <div class="dr-compact-grid">
+                <div class="dr-cell">
+                  <label class="dr-cell-label">Source</label>
+                  <select v-model="d.source_field_key" @change="applyRuleSource(d)">
+                    <optgroup v-for="g in drSourceOptions" :key="g.key" :label="g.label">
+                      <option v-for="o in g.options" :key="o.value" :value="o.value">{{ o.label }}</option>
+                    </optgroup>
+                    <option v-if="d.source_field_key && !drSourceOptionKeys.includes(d.source_field_key)"
+                            :value="d.source_field_key">{{ d.source_field_key }}</option>
+                  </select>
+                </div>
+                <div class="dr-cell">
+                  <label class="dr-cell-label">Transform</label>
+                  <select v-model="d.transform_mode" @change="onTransformModeChange(d)">
+                    <option v-for="tm in TRANSFORM_MODES" :key="tm.value" :value="tm.value">{{ tm.label }}</option>
+                  </select>
+                  <select v-if="d.transform_mode === 'function'" v-model="d.transform_config" class="cell-input dr-config">
+                    <option :value="null">— function —</option>
+                    <option v-for="fn in DERIVATION_FUNCTIONS" :key="fn" :value="fn">{{ fn }}</option>
+                  </select>
+                  <template v-else-if="d.transform_mode === 'constant'">
+                    <select v-if="d.target_value_options && d.target_value_options.length" v-model="d.transform_config" class="cell-input dr-config">
+                      <option :value="null">— значение —</option>
+                      <option v-for="o in d.target_value_options" :key="o.value" :value="o.value">{{ o.label }}</option>
+                    </select>
+                    <input v-else v-model="d.transform_config" class="cell-input dr-config" placeholder="значение" />
+                  </template>
+                </div>
+                <div class="dr-cell">
+                  <label class="dr-cell-label">Target</label>
+                  <select v-model="d.target_type" @change="onTargetTypeChange(d)">
+                    <option :value="null">—</option>
+                    <option v-for="et in classifierTypes" :key="et.id" :value="et.id">{{ et.name || et.code }}</option>
+                  </select>
+                </div>
+                <div class="dr-cell">
+                  <label class="dr-cell-label">Target field</label>
+                  <select v-model="d.target_param" :disabled="!d.target_type" @change="onTargetParamChange(d)">
+                    <option :value="null">—</option>
+                    <option v-for="p in targetParamOptions(d)" :key="p.value" :value="p.value">{{ p.label || p.value }} ({{ p.value }})</option>
+                  </select>
+                </div>
+              </div>
+
+              <div v-if="d.transform_mode === 'map'" class="dr-extra-block">
+                <div class="map-pairs">
                   <div v-for="(pair, pi) in d.transform_map_pairs" :key="pi" class="map-pair-row">
                     <select v-if="sourceValueOptions.length" v-model="pair.key" class="cell-input">
                       <option value="">— значение источника —</option>
@@ -364,14 +407,10 @@
                   </div>
                   <button class="btn-add-mini" @click="addMapPair(d)">+ пара</button>
                 </div>
-                <template v-else-if="d.transform_mode === 'constant'">
-                  <select v-if="d.target_value_options && d.target_value_options.length" v-model="d.transform_config" class="cell-input dr-config">
-                    <option :value="null">— значение —</option>
-                    <option v-for="o in d.target_value_options" :key="o.value" :value="o.value">{{ o.label }}</option>
-                  </select>
-                  <input v-else v-model="d.transform_config" class="cell-input dr-config" placeholder="значение" />
-                </template>
-                <div v-else-if="d.transform_mode === 'switch'" class="switch-editor">
+              </div>
+
+              <div v-else-if="d.transform_mode === 'switch'" class="dr-extra-block">
+                <div class="switch-editor">
                   <div v-for="(branch, bi) in d.transform_config" :key="bi" class="switch-branch">
                     <ConditionBuilder v-model="branch.condition" :field-groups="drCondFieldGroups" :load-value-options="loadConditionValueOptions" />
                     <div class="switch-branch-value">
@@ -386,39 +425,43 @@
                   </div>
                   <button class="btn-add-mini" @click="addSwitchBranch(d)">+ ветка</button>
                 </div>
-                <span v-else class="hint">—</span>
-                <label class="dr-inline" title="Приоритет среди правил одной пары source→target; больше = сильнее">Приоритет <input v-model="d.priority" class="cell-input" size="4" /></label>
               </div>
 
-              <div class="dr-rule-row">
-                <label>Target</label>
-                <select v-model="d.target_type" @change="onTargetTypeChange(d)">
-                  <option :value="null">—</option>
-                  <option v-for="et in classifierTypes" :key="et.id" :value="et.id">{{ et.name || et.code }}</option>
-                </select>
-                <select v-model="d.target_param" :disabled="!d.target_type" @change="onTargetParamChange(d)">
-                  <option :value="null">—</option>
-                  <option v-for="p in targetParamOptions(d)" :key="p.value" :value="p.value">{{ p.label || p.value }} ({{ p.value }})</option>
-                </select>
+              <div class="dr-compact-grid dr-compact-grid-3">
+                <div class="dr-cell">
+                  <label class="dr-cell-label">Группа</label>
+                  <select v-model="d.composition_group">
+                    <option :value="null">Для всех групп</option>
+                    <option v-for="g in compositionGroups" :key="g.id" :value="g.id">{{ g.name || g.code }}</option>
+                  </select>
+                </div>
+                <div class="dr-cell">
+                  <label class="dr-cell-label" title="Приоритет среди правил одной пары source→target; больше = сильнее">Приоритет</label>
+                  <input v-model.number="d.priority" class="cell-input" size="4" />
+                </div>
+                <div class="dr-cell">
+                  <label class="dr-cell-label" title="Порядок сортировки правил в списке">Порядок сортировки</label>
+                  <input v-model.number="d.sorting_order" class="cell-input" size="4" />
+                </div>
               </div>
 
-              <div class="dr-rule-row">
-                <label>Группа</label>
-                <select v-model="d.composition_group">
-                  <option :value="null">Для всех групп</option>
-                  <option v-for="g in compositionGroups" :key="g.id" :value="g.id">{{ g.name || g.code }}</option>
-                </select>
-              </div>
-
-              <div v-if="d.transform_mode !== 'switch'" class="dr-rule-row dr-cond">
-                <label>Condition <span class="hint">(применяется ко всему правилу; у switch — условия в ветках)</span></label>
+              <div v-if="d.transform_mode !== 'switch'" class="dr-if-row">
+                <div class="dr-if-label">
+                  <span>Если</span>
+                  <span class="dr-help-wrap">
+                    <button type="button" class="dr-help-btn" title="Пояснение" @click="toggleCondHelp(d)">?</button>
+                    <div v-if="d._condHelpOpen" class="dr-help-popup">
+                      Применяется ко всему правилу; у switch — условия в ветках.
+                    </div>
+                  </span>
+                </div>
                 <ConditionBuilder v-model="d.condition" :field-groups="drCondFieldGroups" :load-value-options="loadConditionValueOptions" />
               </div>
             </div>
           </div>
         </div>
       </div>
-      <p class="hint">Одно правило = одно назначение. Source/Field выбираются слева; Target/Transform/Condition — справа.</p>
+      <p class="hint">Одно правило = одно назначение. Source/Field выбираются слева; Target/Transform/Если — справа.</p>
     </section>
 
     <!-- Estimated Latency -->
@@ -467,6 +510,7 @@ const compositionGroups = ref([])
 const sourceValueOptions = ref([]) // варианты значения поля-источника для map-редактора
 // Выбранный (Source, scope, Field) — для правой панели (показ правил)
 const drSelection = ref(null)
+const drSortMode = ref('priority')
 // Раскрытость дерева слева: какой Source раскрыт + какие группы полей раскрыты
 const drExpandedSource = ref(null)
 const drExpandedGroups = ref({ product: true, own: true, global: true })
@@ -533,6 +577,50 @@ const drCondFieldGroups = computed(() => {
   const src = drSelection.value ? drSelection.value.sourceId : null
   return src === 'global' ? drGlobalFieldGroups.value : fieldGroupsFor(src)
 })
+
+// Селектор Source в карточке правила: поля источника, сгруппированные по scope.
+// value = "<scope>::<field>".
+const drSourceOptions = computed(() => {
+  const src = drSelection.value ? drSelection.value.sourceId : null
+  const groups = drFieldGroupsFor(src).map(g => ({
+    key: g.key,
+    label: g.label,
+    options: (g.options || []).map(o => ({
+      value: `${g.key}::${o.value}`,
+      label: o.label ? `${o.label} (${o.value})` : o.value,
+    })),
+  }))
+  if (src === 'global') {
+    groups.unshift({
+      key: 'none',
+      label: 'Без поля (constant/switch)',
+      options: [{ value: 'global::', label: '— без поля —' }],
+    })
+  }
+  return groups
+})
+const drSourceOptionKeys = computed(() =>
+  drSourceOptions.value.flatMap(g => g.options.map(o => o.value))
+)
+function drFieldGroupsFor(sourceId) {
+  return sourceId === 'global' ? drGlobalFieldGroups.value : fieldGroupsFor(sourceId)
+}
+function applyRuleSource(d) {
+  const key = d.source_field_key || ''
+  const idx = key.indexOf('::')
+  const scope = idx >= 0 ? key.slice(0, idx) : 'product'
+  const field = idx >= 0 ? key.slice(idx + 2) : ''
+  d.source_scope = scope
+  d.source_product_field = field
+  const src = drSelection.value ? drSelection.value.sourceId : null
+  if (src != null) {
+    drSelection.value = { sourceId: src, scope, field }
+    if (src !== 'global') loadSourceValueOptions(src, field)
+  }
+}
+function toggleCondHelp(d) {
+  d._condHelpOpen = !d._condHelpOpen
+}
 // Описание текущего скоупа (для справки наверху вкладки)
 const currentScopeInfo = computed(() => {
   const scope = drSelection.value && drSelection.value.scope
@@ -549,7 +637,14 @@ const drSelectedRules = computed(() => {
       d.source_product_field === sel.field
     )
     .slice()
-    .sort((a, b) => (Number(b.priority) || 0) - (Number(a.priority) || 0))
+    .sort((a, b) => {
+      if (drSortMode.value === 'order') {
+        return (Number(a.sorting_order) || 0) - (Number(b.sorting_order) || 0)
+          || (Number(b.priority) || 0) - (Number(a.priority) || 0)
+      }
+      return (Number(b.priority) || 0) - (Number(a.priority) || 0)
+        || (Number(a.sorting_order) || 0) - (Number(b.sorting_order) || 0)
+    })
 })
 // Для уже существующих правил подгружаем типизированные варианты цели
 // (map/constant/switch рендерят селектор значения цели).
@@ -689,9 +784,14 @@ function pairsToMap(pairs) {
 }
 function withDerivationUI(d) {
   const mode = d.transform_mode || 'copy'
+  const scope = d.source_scope || 'product'
+  const field = d.source_product_field || ''
   return {
     ...d,
-    source_scope: d.source_scope || 'product',
+    source_scope: scope,
+    source_field_key: `${scope}::${field}`,
+    sorting_order: d.sorting_order ?? 0,
+    _condHelpOpen: false,
     condition: d.condition || null,
     transform_mode: mode,
     transform_map_pairs: mode === 'map' ? mapToPairs(d.transform_config) : [],
@@ -784,6 +884,7 @@ function buildDerivationPayload(d) {
     transform_mode: mode,
     transform_config,
     priority: Number(d.priority) || 0,
+    sorting_order: Number(d.sorting_order) || 0,
     is_active: d.is_active,
     condition: mode === 'switch' ? null : (d.condition || null),
     composition_group: d.composition_group || null,
@@ -847,6 +948,7 @@ function addDerivationRuleForSelection() {
     transform_mode: 'copy',
     transform_config: null,
     priority: 0,
+    sorting_order: 0,
     is_active: true,
     condition: null,
     composition_group: null,
@@ -864,6 +966,7 @@ function addGlobalRuleWithoutField() {
     transform_mode: 'constant',
     transform_config: null,
     priority: 0,
+    sorting_order: 0,
     is_active: true,
     condition: null,
     composition_group: null,
@@ -1059,9 +1162,24 @@ select { padding: 4px 8px; border-radius: 4px; border: 1px solid #ddd; font-size
 .dr-right { padding-left: 4px; }
 .pane-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; }
 .pane-head h3 { margin: 0; font-size: 15px; }
-.dr-rule-card { border: 1px solid #e5e7eb; border-radius: 8px; padding: 12px; margin-bottom: 12px; background: #fff; }
+.dr-rule-card { border: 1px solid #e5e7eb; border-radius: 8px; padding: 10px 12px; margin-bottom: 10px; background: #fff; }
 .dr-rule-card.row-unsaved { background: #fff8e1; }
-.dr-rule-head { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; }
+.dr-rule-head { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+.dr-head-actions { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.dr-sort-label { font-size: 12px; color: #666; }
+.dr-compact-grid { display: grid; grid-template-columns: 1.5fr 1.2fr 1.1fr 1.1fr; gap: 8px; margin-bottom: 8px; }
+.dr-compact-grid-3 { grid-template-columns: 1.6fr 0.6fr 0.8fr; }
+.dr-cell { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.dr-cell > select, .dr-cell > input { width: 100%; box-sizing: border-box; }
+.dr-cell-label { font-size: 11px; color: #888; text-transform: uppercase; letter-spacing: .03em; }
+.dr-extra-block { margin-bottom: 8px; }
+.dr-if-row { display: flex; align-items: flex-start; gap: 8px; margin-top: 4px; }
+.dr-if-label { display: flex; align-items: center; gap: 4px; font-size: 12px; color: #555; white-space: nowrap; padding-top: 4px; }
+.dr-help-wrap { position: relative; display: inline-flex; }
+.dr-help-btn { width: 16px; height: 16px; line-height: 14px; padding: 0; border-radius: 50%; border: 1px solid #9aa0a6; background: #fff; color: #666; font-size: 11px; cursor: pointer; }
+.dr-help-btn:hover { background: #eef2ff; border-color: #2563eb; color: #2563eb; }
+.dr-help-popup { position: absolute; z-index: 20; top: 20px; left: 0; width: 260px; padding: 8px 10px; font-size: 12px; color: #333; background: #fff; border: 1px solid #d0d7de; border-radius: 6px; box-shadow: 0 4px 12px rgba(0,0,0,.12); }
+.dr-if-row .condition-builder { flex: 1; min-width: 300px; }
 .dr-code { width: 200px !important; flex: 0 0 auto !important; }
 .dr-code-badge { font-family: monospace; font-size: 12px; color: #555; background: #f0f0f0; border-radius: 4px; padding: 2px 8px; }
 .btn-add-mini { background: none; border: 1px solid #1976d2; color: #1976d2; padding: 2px 8px; border-radius: 3px; cursor: pointer; font-size: 12px; }
