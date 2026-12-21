@@ -496,3 +496,50 @@ exact=0, а для отчёта «что заказано по параметр�
   предложено»).
 - Ручной ввод мин/макс → `designation: null, manual: true` (ГОСТ-обозначения нет).
 - `climate_selection = null` → не задано.
+
+---
+
+## 19. Пагинация редактора правил и пересчёт каскада при смене глобалов (2026-12-21)
+
+### Почему в визуальном редакторе «исчезли» правила
+
+Правила не удалялись и не «переезжали» в глобальные. Причина — пагинация DRF:
+
+- в `djangoProject1/settings.py`: `PageNumberPagination`, `PAGE_SIZE = 15`;
+- `DerivationRuleViewSet` (`configurator/api/admin_views.py`) наследовал пагинацию,
+  а `EquipmentTypeViewSet` уже имел `pagination_class = None`;
+- `GET /api/configurator/admin/derivation-rules/` отдавал `count=42`, `results=15`,
+  `next=True`; сортировка `order_by('source_type__code', 'target_type__code')`
+  ставила `source_type=null` первыми, поэтому в первую страницу попадали только
+  23 глобальных правила (из них 15), а все правила с `source_type`
+  (`directional-valve`, `lsb` — id 23–29, 32–33, 62, 66–69) лежали на страницах 2–3;
+- `PipelineConfigPage.vue` в `safe()` разворачивал только `d.results`, следующие
+  страницы не запрашивал.
+
+Исправлено: `pagination_class = None` у `DerivationRuleViewSet` и
+`EquipmentTypeParameterViewSet` (у последнего тоже было 82 → 15).
+
+### Пересчёт каскада при изменении global_requirements
+
+`AssemblyDetailView.patch` (`configurator/api/views.py`) при `PATCH` с
+`global_requirements` ранее вызывал только `resolve_all_components` (effective),
+а `cascade_params` потомков оставались устаревшими (например, `pipe_material_id`
+от global-правила, которое уже не должно срабатывать). Теперь для draft-сборки
+вызывается `recompute_all_derivations(assembly)`, затем `resolve_all_components`
+(у fixed каскад не пересчитывается, чтобы не сбросить снимок).
+
+Следствие: `recompute_all_derivations` при изменении `cascade_params` сбрасывает
+выбор потомка (`selected_sku`/`filter_results`) — после PATCH глобалов дочерние
+компоненты подбираются заново (как по кнопке «Обновить автоподстановку»).
+
+### Замеченное, не исправлено (на решение пользователя)
+
+- Правила 32 и 33 (self-target `directional-valve → directional-valve`, constant
+  `actuation_id='1'`, `pneumatic_connection_id='2'`): каскад обходит только
+  потомков, сам компонент не обрабатывается — правила фактически мёртвые.
+- Правило 70 (null-source switch `temp_min ≤ -40 → pipe_material_id=4`) не видно в
+  дереве редактора: `source_product_field` пуст, выборка в UI идёт по точному
+  совпадению поля из дерева; в фильтре правило работает.
+- Дубль правил 23 и 62 (`directional-valve.cable_gland_thread_id → cable-gland.thread_id`).
+- Условия правил 29/70 используют `global.exd_selection.*`, а селектор полей
+  условий на фронте знает только exd/ip/temp_min/temp_max.

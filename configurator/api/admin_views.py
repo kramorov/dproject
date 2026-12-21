@@ -64,6 +64,7 @@ class DerivationRuleViewSet(viewsets.ModelViewSet):
     """CRUD для DerivationRule."""
     queryset = DerivationRule.objects.select_related('source_type', 'target_type').order_by('source_type__code', 'target_type__code')
     serializer_class = DerivationRuleSerializer
+    pagination_class = None  # весь список разом — редактор PipelineConfigPage
     permission_classes = [SystemObjectPermission]
     required_object = 'configurator.rules'
     required_action = 'edit'
@@ -76,6 +77,7 @@ class EquipmentTypeParameterViewSet(viewsets.ModelViewSet):
         'equipment_type', 'parameter_rule',
     ).order_by('equipment_type__code', 'sorting_order', 'param_name')
     serializer_class = EquipmentTypeParameterSerializer
+    pagination_class = None  # весь список разом — EquipmentTypeEditor
     permission_classes = [SystemObjectPermission]
     required_object = 'configurator.rules'
     required_action = 'edit'

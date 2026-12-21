@@ -48,4 +48,7 @@ configurator_test_db.sqlite3
 _test_db_copy.sqlite3
 
 # Codewhale agent harness state
-.codewhale/
+.codewhale/*
+
+# Хэндофф для переноса между сессиями через Git (см. AGENTS.md, раздел 2, п. 5)
+!.codewhale/handoff.md

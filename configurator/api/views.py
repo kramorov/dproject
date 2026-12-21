@@ -146,8 +146,13 @@ class AssemblyDetailView(APIView):
 
         assembly.save()
 
-        # Если изменились global_requirements — пересчитываем все компоненты
+        # Если изменились global_requirements — пересчитываем каскад (глобальные
+        # правила и правила со scope=global влияют на cascade_params потомков) и
+        # effective_requirements. У fixed-сборки каскад не пересчитываем, чтобы
+        # не сбросить выбор в зафиксированном снимке.
         if 'global_requirements' in request.data:
+            if assembly.status == 'draft':
+                recompute_all_derivations(assembly)
             resolve_all_components(assembly)
 
         return Response(AssemblyRequirementsSerializer(assembly).data)

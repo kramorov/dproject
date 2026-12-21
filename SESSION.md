@@ -966,3 +966,40 @@ designation, manual}`. `temp_min`/`temp_max` остаются для фильт�
 - Нет китов для ЭП (`electric-actuator`/`ea-*`) и «арматура+привод».
 - Ручное имя при закреплении пока перезаписывается автоназванием (пункт «сохранять
   ручное имя» не сделан).
+
+---
+
+# SESSION — 2026-12-21 (Derivation Rules: пагинация редактора + пересчёт каскада при смене глобалов)
+
+Канон данных — `db.sqlite3`. Документ — `derivation-rules.md` (§19).
+
+## Сделано
+
+- **AGENTS.md** актуализирован под фактическую структуру (Django в корне,
+  `frontend/` — Vue 3 + Vite SPA, `nuxt-app/` заморожен) + правило синхронизации
+  между сессиями (`.codewhale/handoff.md`).
+- **Пагинация:** `DerivationRuleViewSet.pagination_class = None`,
+  `EquipmentTypeParameterViewSet.pagination_class = None`
+  (`configurator/api/admin_views.py`) — редактор `PipelineConfigPage` получает все
+  42 правила и все 82 параметра, а не первые 15.
+- **global_requirements:** `AssemblyDetailView.patch` для draft-сборки вызывает
+  `recompute_all_derivations`, затем `resolve_all_components`
+  (`configurator/api/views.py`) — устаревшие `cascade_params` потомков больше не
+  остаются после смены глобальных требований.
+- `.codewhale/handoff.md` разблокирован в `.gitignore` (`.codewhale/*` +
+  `!.codewhale/handoff.md`) для переноса через Git.
+
+## Проверено
+
+- API: `GET /api/configurator/admin/derivation-rules/` — 200, список 42;
+  `equipment-type-parameters` — 200, список 82.
+- Смоук на копии БД через HTTP API: после PATCH глобалов (temp_min -20, exd снят)
+  `fitting-thread-pipe.cascade_params` без `pipe_material_id`, `effective` обновлён.
+- `configurator/tests/runtests.py` — 48/48 OK (skipped=1); `manage.py check` — no issues.
+
+## Открытые хвосты
+
+- Правила 32/33 (self-target directional-valve) — мёртвые, нужно доменное решение.
+- Правило 70 (пустой source_product_field) не видно в дереве редактора.
+- Дубль 23/62; условия 29/70 на `global.exd_selection.*` вне селектора условий.
+- Вопрос «куда делась верхняя часть окна» не исследован (правок фронта не было).
