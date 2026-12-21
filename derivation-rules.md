@@ -622,3 +622,92 @@ exact=0, а для отчёта «что заказано по параметр�
 - `python configurator/tests/runtests.py` — 55/55 OK (skipped=1).
 - `python manage.py check` — no issues; `npm run build` — собрано;
   Vite отдаёт `PipelineConfigPage.vue` (200).
+---
+
+## 21. Сценарная модель глобальных требований — ПЛАН (зафиксировано, реализация позже)
+
+Решения пользователя (2026-12-21):
+- **Хранение:** JSON-поле на `CompositionGroup` (каталог дескрипторов), без новой
+  таблицы и без дублирования с `client_requests`.
+- **Скоуп сценария:** показ + применение (единый источник истины). Неактивное по
+  сценарию требование не показывается в форме И не применяется правилами — его
+  значение не протекает в `effective_requirements`.
+- **Условие применимости:** статический CG (CompositionGroup + предки) + динамический
+  состав сборки (есть ли включённый компонент нужного equipment_type / непустая
+  ветка CG).
+
+### Проверка дублирования (client_requests)
+
+Старые per-type модели требований `FilterRegulatorRequirement`, `GearboxRequirement`,
+`LimitSwitchRequirement` были удалены в миграции `0013` (DeleteModel) и из
+`models/__init__.py`; в текущем коде их нет. `RequestItemType` — только флаги «что
+подбирать» (`need_fittings` и т.п.), это не значения параметров. Каноническое
+хранилище значений глобальных требований на рантайме — `AssemblyRequirements.global_requirements`
+(JSON) с дефолтами из `CompositionGroup.default_global_requirements`. Каталог
+сценария садится на `CompositionGroup` (описание «какие параметры и когда»), а
+значения остаются в `global_requirements` сборки — дублирования нет.
+
+### Контракт (JSON)
+
+1. **Каталог на CG** — новое поле `global_requirement_catalog` (JSONField, список
+   дескрипторов):
+   ```json
+   [
+     {"code": "pipe_diameter", "label": "Диаметр трубки", "value_type": "choice",
+      "options_source": "param:pipe_diameter", "default": 8,
+      "condition": {"field": "assembly.has_types", "operator": "in", "value": "fitting-thread-pipe"},
+      "sorting_order": 10}
+   ]
+   ```
+   `value_type`: choice/number/text/bool; `options_source`: ref на фильтр/параметр
+   типа (переиспользовать `EquipmentTypeParameter`/`FilterDefinition` опции).
+2. **Базовые требования** exd/ip/temp_min/temp_max попадают в каталог как записи
+   «для всех CG» (condition=null), чтобы сохранить обратную совместимость.
+   Вспомогательные `climate_selection`/`exd_selection`/`exd_exact_id` — вне каталога
+   (метаданные, не требования для проброса).
+3. **API схемы**: `GET /api/configurator/assemblies/{id}/global-requirements-schema/`
+   → `{requirements: [{code,label,value_type,options,default,active,value,sorting_order}]}`,
+   где `active` вычисляется по статическому CG + динамическому составу; `value` — из
+   `global_requirements` сборки. Либо добавить `global_requirement_schema` в
+   `AssemblyRequirementsSerializer`.
+4. **`DerivationOptionsView._global_params`** возвращает коды активных требований
+   (по CG), а не жёсткие 4 ключа.
+
+### Backend
+
+- `ai_assistant/models/composition_group.py`: + `global_requirement_catalog` JSONField, миграция.
+- `configurator/services/condition.py`: расширить грамматику `when` namespace
+  `assembly.*` — `has_types` / `group_types` / наличие включённого типа в составе.
+- Новый сервис `configurator/services/global_requirements.py`:
+  `resolve_active_global_requirements(assembly)` (статический CG + динамический состав,
+  кэш в рамках запроса), `build_global_requirement_schema`.
+- `resolver.resolve_effective_requirements` и `filter_engine._build_filter_params`:
+  применять только активные глобальные ключи (неактивные не протекают).
+- `expander._seed_global_requirements`: сеять дефолты только активных требований.
+
+### Frontend
+
+- `ComplexSelectionPage.vue`: рендер блока «Глобальные требования» динамически из
+  `global_requirement_schema` (типизированные виджеты по `value_type`), вместо
+  жёстких `ExdFilter`/`ClimateFilter`/IP.
+- `PipelineConfigPage.vue` → Derivation Rules: левая панель по CG
+  («Из выбранного продукта» / «Заданное в фильтре» / «Глобальные»), редактор
+  сценария в разделе «Глобальные» (добавление/редактирование дескрипторов),
+  селектор источника в карточке (уже добавлен).
+
+### Этапы (Режим 2 — полный пайплайн)
+
+1. scout (прочитаны composition_group.py, cascade.py, resolver.py, filter_engine.py,
+   ComplexSelectionPage.vue, PipelineConfigPage.vue — перед стартом обновить).
+2. Контракт (см. выше) — фиксируем до запуска implement.
+3. implement: backend (модель+миграция+сервис+эндпоинт) и frontend (схема+форма+левая
+   панель+редактор сценария) параллельно.
+4. reviewer: сверка полей DRF ↔ Vue.
+
+### Риски / открытые вопросы
+
+- Обратная совместимость 4 базовых ключей и их отображение в форме сборки.
+- `assembly.has_types` семантика: учитывать `included=True` и динамически созданные
+  аксессуары (FittingPattern) или только статичные узлы CG.
+- Условие `pipe_diameter` «для всех фитингов» — проверка по набору типов, а не по
+  одному полю.

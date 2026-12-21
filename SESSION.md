@@ -1038,3 +1038,12 @@ designation, manual}`. `temp_min`/`temp_max` остаются для фильт�
   сортировка списка «по приоритету» / «по порядку», `Condition` → «Если»,
   пояснение в попапе по «?», чекбокс Active оставлен.
 - Проверено: `runtests.py` 55/55 OK, `manage.py check` OK, `npm run build` OK.
+---
+
+# SESSION — 2026-12-21 (Сценарная модель глобальных требований — ПЛАН)
+
+Решения: хранение = JSON-поле на CompositionGroup; сценарий = показ + применение;
+условие = статический CG + динамический состав. Реализация — позже, Режим 2.
+Проверил client_requests: старые per-type модели требований удалены (0013),
+дублирования нет; значения живут в AssemblyRequirements.global_requirements.
+Полный план — derivation-rules.md §21 (контракт JSON, backend/frontend, этапы, риски).

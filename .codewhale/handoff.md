@@ -39,10 +39,12 @@
 
 ## Открытые хвосты
 
-- **Сценарная модель глобальных требований** (обсуждали, не реализовано):
-  каталог глобальных требований по CompositionGroup + условие применимости
-  (статическое — CG, динамическое — фактический состав сборки) + селектор
-  источника в карточке правила + левая панель по CG. См. обсуждение в чате.
+- **Сценарная модель глобальных требований** — план ЗАФИКСИРОВАН в
+  `derivation-rules.md` §21 (реализация позже, Режим 2). Решения: хранение =
+  JSON-поле на `CompositionGroup` (`global_requirement_catalog`); сценарий =
+  показ + применение (неактивное не протекает в effective); условие =
+  статический CG + динамический состав (`assembly.has_types`). Дублирования с
+  `client_requests` нет (старые per-type модели удалены в 0013).
 - Правила 32/33 (self-target directional-valve) — мёртвые, нужно доменное решение.
 - Правило 70 (пустой `source_product_field`) не видно в дереве редактора.
 - Дубль правил 23/62; условия 29/70 на `global.exd_selection.*` вне селектора условий.
@@ -53,7 +55,9 @@
 - Изменены: `configurator/api/serializers.py`, `configurator/services/cascade.py`,
   `configurator/services/filter_engine.py`, `configurator/tests/runtests.py`,
   `configurator/tests/test_services.py`, `frontend/src/pages/ComplexSelectionPage.vue`,
-  `SESSION.md`, `derivation-rules.md`, `.codewhale/handoff.md`.
-- Новый: `configurator/services/provenance.py`.
+  `frontend/src/pages/admin/PipelineConfigPage.vue`, `SESSION.md`,
+  `derivation-rules.md`, `.codewhale/handoff.md`.
+- Новый: `configurator/services/provenance.py`,
+  `configurator/migrations/0028_derivationrule_sorting_order.py`.
 - Ранее в этой сессии закоммичены `AGENTS.md`, фиксы пагинации/каскада,
   документация (§19) и `.codewhale/handoff.md`.
