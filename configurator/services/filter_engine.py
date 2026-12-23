@@ -59,6 +59,16 @@ def _is_empty_filter_param(value: Any) -> bool:
     return False
 
 
+def is_empty_filter_param(value: Any) -> bool:
+    """Публичный helper: пустое/служебное значение параметра подбора."""
+    return _is_empty_filter_param(value)
+
+
+def build_filter_params(component: ComponentRequirement) -> dict:
+    """Публичный helper: params для фильтра из требований компонента."""
+    return _build_filter_params(component)
+
+
 def _build_filter_params(component: ComponentRequirement) -> dict:
     """Собирает params для apply_filters_and_split из требований компонента.
 

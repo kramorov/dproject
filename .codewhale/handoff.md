@@ -6,6 +6,37 @@
 
 ## Последняя сессия — 2026-12-23
 
+### Сборки: удаление, вкладки, «Анализ соответствия», «Расчет цены», «Формирование КП»
+
+- `/admin/assemblies`: чекбокс «Удалить», «Выбрать все», «Удалить выбранные»
+  (`frontend/src/apps/assemblies/App.vue`, `api.js`).
+- Бэкенд: `assemblies/services/delete.py::delete_assemblies(ids)`;
+  `DELETE /api/configurator/assemblies/{id}/` и `POST /api/configurator/assemblies/bulk-delete/`
+  — оба с `SystemObjectPermission` (`configurator.rules`/`edit`), аноним → 403.
+- `ComplexSelectionPage.vue`: вкладки «Сборка» / «Анализ соответствия» / «Расчет цены» /«Формирование КП»
+  (`activeTab`), дерево слева остаётся.
+- `GET /api/configurator/assemblies/{id}/compliance/` (`configurator/services/compliance.py`):
+  таблица «Требование / Откуда пришло / Значение в фильтре / Значение выбранного
+  параметра / Оценка» по каждому активному компоненту. Источник — provenance
+  (`own`/`global`/`derivation`), пустые фильтры отброшены. Оценка — по типам
+  `FilterDefinition`; материалы — шкала `MATERIAL_RANKS` (справочник по
+  `fd.source_model`, алиасы `BR/NI/SS`); PA — отдельная ветка `_pa_rows`
+  (torque из `BodyThrustTorqueTable`, Exd по списку id + `exd_exact_id`).
+  Кэш provenance/options на сборку; публичные helper'ы `build_filter_params`,
+  `is_empty_filter_param`, `FilterDefinition.get_nested_attr/get_m2m_ids`.
+- `GET /api/configurator/assemblies/{id}/price/` (`assemblies/services/price.py`):
+  строки/цены/суммы/итог/`missing_prices`.
+- Тесты: `configurator/tests/test_compliance.py` (8 тестов), подключён в `runtests.py`.
+- Исправления после ревью: материал КВ по `source_model`; PA-ветка; права на удаление;
+  fallback `THREAD/FUNCTION` через lookup; `*_exact` для Exd; кэш; single-вызов
+  `_get_selected_object`; `unknown`-источник и несравнимые типы; перезагрузка цены при
+  переключении вкладки; убраны приватные вызовы.
+- Проверено: `python configurator/tests/runtests.py` — 65 OK (skipped=1);
+  `python manage.py check` — OK; SFC-компиляция Vue — без ошибок.
+- Не проверено/не сделано: `npm run build` падает из-за отсутствующего
+  `frontend/node_modules/dompurify`; шкала материалов — эвристика (доменное решение
+  «лучше» зависит от условий).
+
 ### Дизайн: результаты подбора не храним в БД
 
 - `ComponentRequirement.filter_results` удалён (модель, сериализатор, админка,
@@ -83,4 +114,8 @@
   содержат удалённый бейдж `badge-filtered`; пересобрать `collectstatic` при
   необходимости (в `frontend/dist` актуальные).
 - **`db.sqlite3` не коммитить** (локальный тестовый аккаунт и правки данных).
+- **`dompurify` не установлен** в `frontend/node_modules` — `npm run build` падает
+  на `ComplexSelectionPage.vue`; установить пакет и пересобрать.
+- **Шкала материалов** (`MATERIAL_RANKS`) — эвристика; вынести в правила сравнения,
+  если потребуется учитывать условия эксплуатации.
 - **`ai/ai`** — не нашего производства, не трогать.

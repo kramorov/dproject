@@ -9,6 +9,8 @@ API endpoints для Configurator.
     PATCH  /api/configurator/assemblies/{id}/       — обновить
     POST   /api/configurator/assemblies/{id}/expand/  — развернуть CG
     GET    /api/configurator/assemblies/{id}/bom/   — MBOM/EBOM
+    DELETE /api/configurator/assemblies/{id}/       — удалить сборку
+    POST   /api/configurator/assemblies/bulk-delete/ — удалить сборки по ids
 
 Компоненты:
     GET    /api/configurator/components/{id}/       — состояние
@@ -27,6 +29,8 @@ from rest_framework import status
 from django.db import models
 from django.shortcuts import get_object_or_404
 
+from core.permissions import SystemObjectPermission
+
 from ai_assistant.models import CompositionGroup
 from core.models import EquipmentType
 from assemblies.models import (
@@ -44,7 +48,15 @@ from configurator.services.filter_engine import (
     get_filter_definitions_for_model,
 )
 from configurator.services.cascade import cascade_after_select, recompute_all_derivations
-from assemblies.services import fork_assembly, fixate, assembly_to_cart, assembly_to_request_goods
+from assemblies.services import (
+    fork_assembly,
+    fixate,
+    assembly_to_cart,
+    assembly_to_request_goods,
+    delete_assemblies,
+)
+from configurator.services.compliance import build_assembly_compliance
+from assemblies.services.price import build_assembly_price
 from assemblies.services.goods import iter_assembly_lines
 from configurator.api.serializers import (
     AssemblyRequirementsSerializer,
@@ -121,6 +133,14 @@ class AssemblyDetailView(APIView):
 
     permission_classes = [AllowAny]
 
+    def get_permissions(self):
+        # Удаление сборки — разрушающее действие: только с правом configurator.rules.
+        if self.request.method == 'DELETE':
+            self.permission_classes = [SystemObjectPermission]
+            self.required_object = 'configurator.rules'
+            self.required_action = 'edit'
+        return super().get_permissions()
+
     def get(self, request, pk):
         assembly = get_object_or_404(AssemblyRequirements, pk=pk)
         return Response(AssemblyRequirementsSerializer(assembly).data)
@@ -156,6 +176,55 @@ class AssemblyDetailView(APIView):
             resolve_all_components(assembly)
 
         return Response(AssemblyRequirementsSerializer(assembly).data)
+
+    def delete(self, request, pk):
+        assembly = get_object_or_404(AssemblyRequirements, pk=pk)
+        assembly.delete()
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+class AssemblyBulkDeleteView(APIView):
+    """POST /api/configurator/assemblies/bulk-delete/ — удалить сборки по ids."""
+
+    permission_classes = [SystemObjectPermission]
+    required_object = 'configurator.rules'
+    required_action = 'edit'
+
+    def post(self, request):
+        ids = request.data.get('ids')
+        if not isinstance(ids, list) or not ids:
+            return Response(
+                {'error': 'ids (non-empty list) is required'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        try:
+            ids = [int(i) for i in ids]
+        except (TypeError, ValueError):
+            return Response(
+                {'error': 'ids must be integers'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        return Response(delete_assemblies(ids))
+
+
+class AssemblyComplianceView(APIView):
+    """GET /api/configurator/assemblies/{id}/compliance/ — анализ соответствия."""
+
+    permission_classes = [AllowAny]
+
+    def get(self, request, pk):
+        assembly = get_object_or_404(AssemblyRequirements, pk=pk)
+        return Response(build_assembly_compliance(assembly))
+
+
+class AssemblyPriceView(APIView):
+    """GET /api/configurator/assemblies/{id}/price/ — расчёт цены сборки."""
+
+    permission_classes = [AllowAny]
+
+    def get(self, request, pk):
+        assembly = get_object_or_404(AssemblyRequirements, pk=pk)
+        return Response(build_assembly_price(assembly))
 
 
 class AssemblyExpandView(APIView):

@@ -24,13 +24,20 @@
 - Приложение **`assemblies`** с моделями `AssemblyRequirements` + `ComponentRequirement` (дерево, `selected_sku`, жизненный цикл `draft/fixed`).
 - Сервисы: `fork_assembly()` (глубокое копирование), `fixate()` (закрепление с guard'ом), `materialize_mbom()`, `validate_requirements()`, `get_current_assembly()` / `get_assembly_chain()`.
 - API в **`configurator/api/views.py`**:
-  - сборки: `POST/GET /assemblies/`, `GET/PATCH /assemblies/{id}/`, `POST .../expand/`, `POST .../fork/`, `POST .../fixate/`, `GET .../bom/`;
+  - сборки: `POST/GET /assemblies/`, `GET/PATCH/DELETE /assemblies/{id}/`, `POST .../expand/`, `POST .../fork/`, `POST .../fixate/`, `GET .../bom/`,
+    `POST /assemblies/bulk-delete/`, `GET .../compliance/`, `GET .../price/`, `GET .../quotation/`;
   - компоненты: `GET/PATCH /components/{id}/requirements/`, `POST .../filter/`, `POST .../select/`;
   - схема требований: `GET /equipment-types/{id}/filter-schema/`.
 - **Каскад** (`configurator/services/cascade.py`): `DerivationRule` (теперь с полноценным условием `when`, источником `global/own` и мульти-назначениями `assignments`), `FittingPattern`, `AccessorySlot` (разворачивание аксессуаров из модели распределителя — порты/отверстия КВ).
 - **`ComponentRequirement.accessory_meta`** — метаданные производных аксессуаров (`kind=slot|port|cable_gland`, `role`, `purpose`, `thread_*`).
 
-Фронт комплексного подбора — `/selector/complex` (`ComplexSelectionPage.vue`): создаёт draft, разворачивает дерево, ведёт walkthrough, показывает BOM по завершении.
+Фронт комплексного подбора — `/selector/complex` (`ComplexSelectionPage.vue`): создаёт draft, разворачивает дерево, ведёт walkthrough, показывает BOM по завершении. В окне редактирования `/selector/complex/{id}` — вкладки «Сборка», «Анализ соответствия», «Расчет цены», «Формирование КП».
+
+**Удаление сборок** (2026-12-23): `assemblies/services/delete.py::delete_assemblies(ids)` — транзакционно; компоненты каскадом, внешние ссылки (`CartItem`, `RequestGoodsItem`, `ComponentRequirement.assembly_ref`) — `SET_NULL`. Эндпоинты `DELETE /assemblies/{id}/` и `POST /assemblies/bulk-delete/` защищены `SystemObjectPermission` (`configurator.rules`, `edit`).
+
+**Анализ соответствия** (2026-12-23): `configurator/services/compliance.py` — по каждому активному компоненту таблица «Требование / Откуда пришло / Значение в фильтре / Значение выбранного параметра / Оценка». Оценка: exact/compatible/mismatch по типам фильтров (`ip_rank`, `exd_compatible` с `*_exact`, `thread/function_compatible`, directional), материалы — по эвристической шкале `MATERIAL_RANKS` со справочником из `fd.source_model`. PA-ветка — отдельная схема параметров и `PneumaticActuatorCatalogItem`.
+
+**Расчет цены** (2026-12-23): `assemblies/services/price.py::build_assembly_price` — строки `assembly_lines` + `_resolve_sku_price`, итог и `missing_prices`.
 
 Что из прежнего плана **ещё не сделано** — см. раздел «Осталось».
 

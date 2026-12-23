@@ -637,6 +637,14 @@ class FilterDefinition:
                 return None
         return value
 
+    def get_nested_attr(self, obj):
+        """Публичный доступ к значению model_field (включая переходы __)."""
+        return self._get_nested_attr(obj, self.model_field)
+
+    def get_m2m_ids(self, obj) -> set:
+        """Публичный доступ к ID M2M-связи по model_field."""
+        return self._get_m2m_ids(obj, self.model_field)
+
     def classify_match(self, obj, requested_value, exact_value=None):
         """
         Classify one object as 'exact', 'compatible', or None.

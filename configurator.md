@@ -160,8 +160,13 @@ ComponentRequirement
 POST   /api/configurator/assemblies/
 GET    /api/configurator/assemblies/{id}/
 PATCH  /api/configurator/assemblies/{id}/
+DELETE /api/configurator/assemblies/{id}/          # удалить сборку (право configurator.rules)
+POST   /api/configurator/assemblies/bulk-delete/   # {ids:[...]} (право configurator.rules)
 POST   /api/configurator/assemblies/{id}/expand/
 GET    /api/configurator/assemblies/{id}/bom/
+GET    /api/configurator/assemblies/{id}/compliance/  # анализ соответствия
+GET    /api/configurator/assemblies/{id}/price/       # расчёт цены
+GET    /api/configurator/assemblies/{id}/quotation/   # КП (.docx)
 
 GET    /api/configurator/components/{id}/
 PATCH  /api/configurator/components/{id}/requirements/
@@ -200,3 +205,11 @@ GET    /api/configurator/admin/equipment-type-parameters/schema/?equipment_type=
 - ⏳ Перенос `AssemblyRequirements` + `ComponentRequirement` в приложение `assemblies`
 - ⏳ Жизненный цикл сборки (`draft → fixed`, fork), `included`, терминальные статусы — в [`EXECUTION_PLAN.md`](EXECUTION_PLAN.md)
 - ⏳ `ComponentRequirement.selected_*` → `selected_sku = FK(SKU)`; требования типизируются по ETP
+- ✅ удаление сборок: `DELETE /assemblies/{id}/` и `POST /assemblies/bulk-delete/`
+  (`assemblies/services/delete.py`), права `configurator.rules`
+- ✅ «Анализ соответствия»: `GET /assemblies/{id}/compliance/`
+  (`configurator/services/compliance.py`) — таблица требование/источник/фильтр/факт/оценка
+  по каждому компоненту, ветка PA и шкала материалов
+- ✅ «Расчет цены»: `GET /assemblies/{id}/price/` (`assemblies/services/price.py`)
+- ✅ вкладки окна `/selector/complex/{id}`: «Сборка», «Анализ соответствия»,
+  «Расчет цены», «Формирование КП»

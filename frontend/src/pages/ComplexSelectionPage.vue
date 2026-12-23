@@ -95,6 +95,13 @@
 
       <main class="detail-panel">
         <section class="section summary-section">
+          <div class="detail-tabs">
+            <button class="detail-tab" :class="{ active: activeTab === 'assembly' }" @click="switchTab('assembly')">📊 Сборка</button>
+            <button class="detail-tab" :class="{ active: activeTab === 'compliance' }" @click="switchTab('compliance')">✅ Анализ соответствия</button>
+            <button class="detail-tab" :class="{ active: activeTab === 'price' }" @click="switchTab('price')">💰 Расчет цены</button>
+            <button class="detail-tab" :class="{ active: activeTab === 'quotation' }" @click="switchTab('quotation')">📄 Формирование КП</button>
+          </div>
+          <template v-if="activeTab === 'assembly'">
           <h2>📊 Сборка</h2>
           <div class="progress-line">
             Выбрано {{ selectionSelected }} из {{ selectionTotal }} компонентов
@@ -130,8 +137,105 @@
               <div class="bom-total">Позиций: {{ bom.total_selected }}</div>
             </div>
           </div>
+          </template>
         </section>
 
+        <template v-if="activeTab !== 'assembly'">
+          <section v-if="activeTab === 'compliance'" class="section">
+            <h2>✅ Анализ соответствия</h2>
+            <div v-if="complianceLoading" class="hint">Загрузка...</div>
+            <div v-else-if="complianceError" class="error-msg">
+              {{ complianceError }}
+              <button class="btn-secondary btn-small" @click="loadCompliance">Повторить</button>
+            </div>
+            <div v-else-if="!complianceComponents.length" class="hint">Нет компонентов для анализа.</div>
+            <div v-else>
+              <div v-for="comp in complianceComponents" :key="comp.component_id" class="compliance-card">
+                <div class="compliance-card-head">
+                  <h3>{{ comp.equipment_type_name || comp.equipment_type_code }}</h3>
+                  <span class="badge" :class="comp.status">{{ comp.status }}</span>
+                  <span v-if="comp.summary" class="compliance-summary">
+                    ✓ {{ comp.summary.exact }} · ≈ {{ comp.summary.compatible }} · ✕ {{ comp.summary.mismatch }}
+                  </span>
+                </div>
+                <p v-if="!comp.has_selection" class="hint">Компонент не выбран — сравнение с фактическими значениями невозможно.</p>
+                <table v-if="comp.rows && comp.rows.length" class="compliance-table">
+                  <thead>
+                    <tr>
+                      <th>Требование</th>
+                      <th>Откуда пришло</th>
+                      <th>Значение в фильтре</th>
+                      <th>Значение выбранного параметра</th>
+                      <th>Оценка</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr v-for="row in comp.rows" :key="row.param_name">
+                      <td>{{ row.label }}</td>
+                      <td :title="row.source_detail">{{ row.source_label }}</td>
+                      <td>{{ row.filter_value }}</td>
+                      <td>{{ row.actual_value }}</td>
+                      <td><span class="assess" :class="'assess-' + row.assessment" :title="row.reason">{{ row.assessment_label }}</span></td>
+                    </tr>
+                  </tbody>
+                </table>
+                <p v-else class="hint">Нет заполненных требований фильтра.</p>
+              </div>
+            </div>
+          </section>
+
+          <section v-else-if="activeTab === 'price'" class="section">
+            <h2>💰 Расчет цены</h2>
+            <div v-if="priceLoading" class="hint">Загрузка...</div>
+            <div v-else-if="priceError" class="error-msg">
+              {{ priceError }}
+              <button class="btn-secondary btn-small" @click="loadPrice">Повторить</button>
+            </div>
+            <div v-else-if="!price || !price.items || !price.items.length" class="hint">В сборке нет выбранных позиций с SKU для расчёта.</div>
+            <div v-else>
+              <p v-if="price.missing_prices" class="warning-msg">
+                У {{ price.missing_prices }} позиций нет актуальной цены — они не включены в итог.
+              </p>
+              <table class="compliance-table">
+                <thead>
+                  <tr><th>№</th><th>Артикул</th><th>Наименование</th><th>Кол-во</th><th>Цена, ₽</th><th>Сумма, ₽</th></tr>
+                </thead>
+                <tbody>
+                  <tr v-for="item in price.items" :key="item.n">
+                    <td>{{ item.n }}</td>
+                    <td><code>{{ item.code }}</code></td>
+                    <td>{{ item.name }}</td>
+                    <td>{{ item.quantity }}</td>
+                    <td>{{ item.price != null ? formatMoney(item.price) : '—' }}</td>
+                    <td>{{ item.sum != null ? formatMoney(item.sum) : '—' }}</td>
+                  </tr>
+                </tbody>
+              </table>
+              <div class="price-total">Итого: <strong>{{ formatMoney(price.total) }} ₽</strong></div>
+            </div>
+          </section>
+
+          <section v-else-if="activeTab === 'quotation'" class="section">
+            <h2>📄 Формирование КП</h2>
+            <p class="hint">КП формируется в формате .docx по строкам сборки с выбранными SKU.</p>
+            <div v-if="priceLoading" class="hint">Загрузка...</div>
+            <div v-else-if="priceError" class="error-msg">{{ priceError }}</div>
+            <div v-else-if="price">
+              <p class="quotation-summary">
+                Позиций: <strong>{{ price.lines_count }}</strong>
+                <span v-if="price.lines_count"> · Сумма: <strong>{{ formatMoney(price.total) }} ₽</strong></span>
+                <span v-if="price.missing_prices" class="missing"> · без цены: {{ price.missing_prices }}</span>
+              </p>
+              <button class="btn-primary" :disabled="quotationLoading" @click="downloadQuotation">
+                {{ quotationLoading ? 'Формирование...' : '📄 Сформировать КП (.docx)' }}
+              </button>
+              <div v-if="quotationError" class="error-msg">{{ quotationError }}</div>
+              <div v-if="quotationDone" class="hint">Файл КП сформирован и скачан.</div>
+            </div>
+          </section>
+        </template>
+
+        <template v-if="activeTab === 'assembly'">
         <section class="section global-section">
           <h2>
             🌍 Глобальные требования
@@ -270,6 +374,7 @@
           </span>
           <span v-else>Выберите компонент во вкладке выше.</span>
         </section>
+        </template>
       </main>
     </div>
 
@@ -305,6 +410,7 @@
 
 <script>
 import api from '@/shared/api'
+import assembliesApi from '@/apps/assemblies/api'
 import { marked } from 'marked'
 import DOMPurify from 'dompurify'
 import ClimateFilter from '@/shared/components/ClimateFilter.vue'
@@ -350,6 +456,16 @@ export default {
       bomLoading: false,
       recomputingDerivations: false,
       loadFailed: false,
+      activeTab: 'assembly',
+      compliance: null,
+      complianceLoading: false,
+      complianceError: '',
+      price: null,
+      priceLoading: false,
+      priceError: '',
+      quotationLoading: false,
+      quotationError: '',
+      quotationDone: false,
     }
   },
   computed: {
@@ -467,6 +583,9 @@ export default {
       return this.selectionTotal > 0
         && (this.selectionSelected + this.selectionSkipped) === this.selectionTotal
     },
+    complianceComponents() {
+      return (this.compliance && this.compliance.components) || []
+    },
   },
   watch: {
     isComplete(val) {
@@ -539,6 +658,13 @@ export default {
       this.filterResults = null
       this.bom = null
       this.exdDescription = ''
+      this.activeTab = 'assembly'
+      this.compliance = null
+      this.complianceError = ''
+      this.price = null
+      this.priceError = ''
+      this.quotationError = ''
+      this.quotationDone = false
       try {
         const { data } = await api.get(`/configurator/assemblies/${id}/`)
         this.assembly = data
@@ -563,6 +689,8 @@ export default {
         const { data } = await api.get(`/configurator/assemblies/${this.assembly.id}/`)
         this.assembly = data
         this._syncSelectedComponent()
+        if (this.activeTab === 'compliance') this.loadCompliance()
+        else if (this.activeTab === 'price' || this.activeTab === 'quotation') this.loadPrice()
       } catch (e) { console.warn('Refresh failed', e) }
     },
 
@@ -673,6 +801,13 @@ export default {
       this.bom = null
       this.loadFailed = false
       this.exdDescription = ''
+      this.activeTab = 'assembly'
+      this.compliance = null
+      this.complianceError = ''
+      this.price = null
+      this.priceError = ''
+      this.quotationError = ''
+      this.quotationDone = false
     },
 
     // В режиме редактирования — назад к списку сборок; в режиме создания —
@@ -1107,6 +1242,67 @@ export default {
       this.compatExpanded = !this.compatExpanded
     },
 
+    switchTab(tab) {
+      this.activeTab = tab
+      if (!this.assembly) return
+      if (tab === 'compliance') this.loadCompliance()
+      else if (tab === 'price' || tab === 'quotation') this.loadPrice()
+    },
+
+    async loadCompliance() {
+      if (!this.assembly) return
+      this.complianceLoading = true
+      this.complianceError = ''
+      try {
+        const { data } = await assembliesApi.compliance(this.assembly.id)
+        this.compliance = data
+      } catch (e) {
+        this.complianceError = e.displayMessage || e.response?.data?.error || 'Ошибка загрузки анализа соответствия'
+      } finally {
+        this.complianceLoading = false
+      }
+    },
+
+    async loadPrice() {
+      if (!this.assembly) return
+      this.priceLoading = true
+      this.priceError = ''
+      try {
+        const { data } = await assembliesApi.price(this.assembly.id)
+        this.price = data
+      } catch (e) {
+        this.priceError = e.displayMessage || e.response?.data?.error || 'Ошибка расчёта цены'
+      } finally {
+        this.priceLoading = false
+      }
+    },
+
+    async downloadQuotation() {
+      if (!this.assembly || this.quotationLoading) return
+      this.quotationLoading = true
+      this.quotationError = ''
+      this.quotationDone = false
+      try {
+        const r = await assembliesApi.quotation(this.assembly.id)
+        const url = URL.createObjectURL(r.data)
+        const a = document.createElement('a')
+        a.href = url
+        a.download = `assembly_${this.assembly.id}.docx`
+        a.click()
+        URL.revokeObjectURL(url)
+        this.quotationDone = true
+      } catch (e) {
+        this.quotationError = e.displayMessage || e.response?.data?.error || 'Ошибка формирования КП'
+      } finally {
+        this.quotationLoading = false
+      }
+    },
+
+    formatMoney(value) {
+      const n = Number(value || 0)
+      return n.toLocaleString('ru-RU', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+    },
+
     // Сворачиваем аккордеон «Совместимые», если есть точные совпадения;
     // иначе разворачиваем (точных нет — смотреть совместимые есть смысл).
     _syncCompatExpanded() {
@@ -1219,6 +1415,25 @@ h3 { margin: 0 0 8px; font-size: 1rem; }
 .badge-optional { background: #f0ad4e; }
 .badge-required { background: #e53935; }
 
+.detail-tabs { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 12px; border-bottom: 1px solid #e0e0e0; padding-bottom: 8px; }
+.detail-tab { padding: 6px 14px; border: 1px solid #d0d0d0; border-radius: 6px; background: #fff; cursor: pointer; font-size: 0.85rem; }
+.detail-tab:hover { border-color: #2563eb; }
+.detail-tab.active { border-color: #2563eb; background: #eef2ff; font-weight: 600; }
+.compliance-card { border: 1px solid #e5e7eb; border-radius: 8px; padding: 10px 12px; margin-bottom: 12px; background: #fff; }
+.compliance-card-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 6px; }
+.compliance-card-head h3 { margin: 0; font-size: 0.95rem; }
+.compliance-summary { margin-left: auto; font-size: 0.75rem; color: #6b7280; white-space: nowrap; }
+.compliance-table { width: 100%; border-collapse: collapse; font-size: 0.8rem; background: #fff; }
+.compliance-table th, .compliance-table td { border: 1px solid #e5e7eb; padding: 5px 8px; text-align: left; vertical-align: top; }
+.compliance-table th { background: #f9fafb; font-weight: 600; }
+.assess { display: inline-block; padding: 1px 8px; border-radius: 10px; font-size: 0.72rem; font-weight: 600; white-space: nowrap; }
+.assess-exact { background: #dcfce7; color: #166534; }
+.assess-compatible { background: #e0f2fe; color: #075985; }
+.assess-mismatch { background: #fee2e2; color: #b91c1c; }
+.assess-no_selection, .assess-no_data { background: #f3f4f6; color: #6b7280; }
+.price-total { margin-top: 10px; text-align: right; font-size: 0.95rem; }
+.quotation-summary { font-size: 0.9rem; margin: 8px 0 12px; }
+.quotation-summary .missing { color: #b45309; }
 .component-tabs { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 12px; }
 .component-tab {
   display: inline-flex; align-items: center; gap: 5px;

@@ -14,16 +14,21 @@
         </select>
       </label>
       <button @click="load" class="ghost">↻</button>
+      <button class="ghost" @click="toggleAll">{{ allSelected ? 'Снять выделение' : 'Выбрать все' }}</button>
+      <button class="danger" :disabled="!selectedIds.size" @click="deleteSelected">
+        🗑 Удалить выбранные ({{ selectedIds.size }})
+      </button>
     </div>
 
     <!-- Список -->
     <div v-if="!current">
       <table class="list">
         <thead>
-          <tr><th>ID</th><th>Название</th><th>Статус</th><th>Rev</th><th>Шаблон</th><th></th></tr>
+          <tr><th>Удалить</th><th>ID</th><th>Название</th><th>Статус</th><th>Rev</th><th>Шаблон</th><th></th></tr>
         </thead>
         <tbody>
-          <tr v-for="a in items" :key="a.id">
+          <tr v-for="a in items" :key="a.id" :class="{ sel: selectedIds.has(a.id) }">
+            <td><input type="checkbox" :checked="selectedIds.has(a.id)" @change="toggleOne(a.id)" /></td>
             <td>{{ a.id }}</td>
             <td>{{ a.name || '—' }}</td>
             <td><span class="badge" :class="a.status">{{ a.status }}</span></td>
@@ -104,6 +109,11 @@ const cgs = ref([])
 const statusFilter = ref('')
 const showCreate = ref(false)
 const newAssembly = ref({ cg: null, name: '' })
+const selectedIds = ref(new Set())
+
+const allSelected = computed(
+  () => items.value.length > 0 && selectedIds.value.size === items.value.length,
+)
 
 onMounted(() => {
   load()
@@ -115,6 +125,31 @@ async function load() {
   if (statusFilter.value) params.status = statusFilter.value
   const r = await assembliesApi.list(params)
   items.value = r.data
+  selectedIds.value = new Set()
+}
+
+function toggleOne(id) {
+  const s = new Set(selectedIds.value)
+  if (s.has(id)) s.delete(id)
+  else s.add(id)
+  selectedIds.value = s
+}
+
+function toggleAll() {
+  if (allSelected.value) selectedIds.value = new Set()
+  else selectedIds.value = new Set(items.value.map(a => a.id))
+}
+
+async function deleteSelected() {
+  const ids = [...selectedIds.value]
+  if (!ids.length) return
+  if (!confirm(`Удалить выбранные сборки (${ids.length})? Это действие необратимо.`)) return
+  try {
+    await assembliesApi.bulkDelete(ids)
+    await load()
+  } catch (e) {
+    alert(e.displayMessage || 'Ошибка удаления')
+  }
 }
 
 async function loadCgs() {
@@ -220,6 +255,9 @@ h1{margin:0 0 12px;font-size:24px}
 .toolbar{display:flex;gap:8px;align-items:center;margin:12px 0}
 .toolbar button{padding:6px 14px;border:1px solid #d1d5db;border-radius:4px;background:#2563eb;color:#fff;cursor:pointer;font-size:14px}
 .toolbar button.ghost{background:#fff;color:#111}
+.toolbar button.danger{background:#dc2626;border-color:#dc2626}
+.toolbar button.danger:disabled{opacity:.5;cursor:default}
+.list tr.sel{background:#eff6ff}
 .filter{display:flex;gap:6px;align-items:center;font-size:14px}
 .list{width:100%;border-collapse:collapse;font-size:14px}
 .list th,.list td{border:1px solid #e5e7eb;padding:6px 10px;text-align:left}

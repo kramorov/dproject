@@ -6,6 +6,9 @@ from rest_framework.routers import DefaultRouter
 from configurator.api.views import (
     AssemblyListView,
     AssemblyDetailView,
+    AssemblyBulkDeleteView,
+    AssemblyComplianceView,
+    AssemblyPriceView,
     AssemblyExpandView,
     AssemblyRecomputeDerivationsView,
     AssemblyBomView,
@@ -41,7 +44,10 @@ from configurator.api.admin_views import (
 urlpatterns = [
     # Assemblies
     path('assemblies/', AssemblyListView.as_view(), name='configurator_assembly_list'),
+    path('assemblies/bulk-delete/', AssemblyBulkDeleteView.as_view(), name='configurator_assembly_bulk_delete'),
     path('assemblies/<int:pk>/', AssemblyDetailView.as_view(), name='configurator_assembly_detail'),
+    path('assemblies/<int:pk>/compliance/', AssemblyComplianceView.as_view(), name='configurator_assembly_compliance'),
+    path('assemblies/<int:pk>/price/', AssemblyPriceView.as_view(), name='configurator_assembly_price'),
     path('assemblies/<int:pk>/expand/', AssemblyExpandView.as_view(), name='configurator_assembly_expand'),
     path('assemblies/<int:pk>/recompute-derivations/', AssemblyRecomputeDerivationsView.as_view(), name='configurator_assembly_recompute_derivations'),
     path('assemblies/<int:pk>/bom/', AssemblyBomView.as_view(), name='configurator_assembly_bom'),
