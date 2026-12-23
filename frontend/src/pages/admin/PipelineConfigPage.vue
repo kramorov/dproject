@@ -342,6 +342,7 @@
                 <label class="dr-inline"><input type="checkbox" v-model="d.is_active" /> Active</label>
                 <span class="spacer"></span>
                 <button class="btn-save-sm" @click="saveDerivationRule(d)">💾</button>
+                <button class="btn-save-sm" title="Копировать правило" @click="copyDerivationRule(d)">⧉</button>
                 <button class="btn-del" @click="deleteDerivationRule(d.id)">✕</button>
               </div>
 
@@ -476,7 +477,7 @@
 </template>
 
 <script setup>
-import { ref, computed, watch, onMounted } from 'vue'
+import { ref, computed, watch, onMounted, onBeforeUnmount } from 'vue'
 import api from '@/shared/api'
 import JsonTableViewer from '@/components/JsonTableViewer.vue'
 import VueJsonPretty from 'vue-json-pretty'
@@ -618,9 +619,27 @@ function applyRuleSource(d) {
     if (src !== 'global') loadSourceValueOptions(src, field)
   }
 }
-function toggleCondHelp(d) {
-  d._condHelpOpen = !d._condHelpOpen
+let condHelpRule = null
+let condHelpTimer = null
+function closeCondHelp() {
+  if (condHelpRule) condHelpRule._condHelpOpen = false
+  condHelpRule = null
+  if (condHelpTimer) { clearTimeout(condHelpTimer); condHelpTimer = null }
+  document.removeEventListener('pointerdown', onCondHelpOutside)
 }
+function onCondHelpOutside(e) {
+  if (e.target && e.target.closest && e.target.closest('.dr-help-wrap')) return
+  closeCondHelp()
+}
+function toggleCondHelp(d) {
+  if (d._condHelpOpen) { closeCondHelp(); return }
+  closeCondHelp()
+  d._condHelpOpen = true
+  condHelpRule = d
+  document.addEventListener('pointerdown', onCondHelpOutside)
+  condHelpTimer = setTimeout(closeCondHelp, 3000)
+}
+onBeforeUnmount(closeCondHelp)
 // Описание текущего скоупа (для справки наверху вкладки)
 const currentScopeInfo = computed(() => {
   const scope = drSelection.value && drSelection.value.scope
@@ -896,6 +915,17 @@ async function saveDerivationRule(d) {
   if (d.id) await api.patch(`/configurator/admin/derivation-rules/${d.id}/`, p)
   else { const { data } = await api.post('/configurator/admin/derivation-rules/', p); d.id = data.id; if (data.code) d.code = data.code }
   return true
+}
+function copyDerivationRule(d) {
+  // Копия остаётся в том же типе оборудования (source_type/scope/field не меняются).
+  // Код очищается — сервер присвоит уникальный: base-2, base-3 и т.д.
+  const clone = JSON.parse(JSON.stringify({ ...d, id: null, code: '', _condHelpOpen: false }))
+  const copy = withDerivationUI(clone)
+  const idx = derivationRules.value.indexOf(d)
+  if (idx >= 0) derivationRules.value.splice(idx + 1, 0, copy)
+  else derivationRules.value.push(copy)
+  if (copy.target_type && copy.target_param) loadTargetValueOptions(copy)
+  return copy
 }
 function drSourceCount(id) {
   return derivationRules.value.filter(d => Number(d.source_type) === Number(id)).length
@@ -1178,7 +1208,7 @@ select { padding: 4px 8px; border-radius: 4px; border: 1px solid #ddd; font-size
 .dr-help-wrap { position: relative; display: inline-flex; }
 .dr-help-btn { width: 16px; height: 16px; line-height: 14px; padding: 0; border-radius: 50%; border: 1px solid #9aa0a6; background: #fff; color: #666; font-size: 11px; cursor: pointer; }
 .dr-help-btn:hover { background: #eef2ff; border-color: #2563eb; color: #2563eb; }
-.dr-help-popup { position: absolute; z-index: 20; top: 20px; left: 0; width: 260px; padding: 8px 10px; font-size: 12px; color: #333; background: #fff; border: 1px solid #d0d7de; border-radius: 6px; box-shadow: 0 4px 12px rgba(0,0,0,.12); }
+.dr-help-popup { position: absolute; z-index: 20; top: 20px; left: 0; width: max-content; max-width: min(320px, 60vw); padding: 8px 10px; font-size: 12px; line-height: 1.35; color: #333; background: #fff; border: 1px solid #d0d7de; border-radius: 6px; box-shadow: 0 4px 12px rgba(0,0,0,.12); white-space: normal; overflow-wrap: anywhere; text-align: left; }
 .dr-if-row .condition-builder { flex: 1; min-width: 300px; }
 .dr-code { width: 200px !important; flex: 0 0 auto !important; }
 .dr-code-badge { font-family: monospace; font-size: 12px; color: #555; background: #f0f0f0; border-radius: 4px; padding: 2px 8px; }

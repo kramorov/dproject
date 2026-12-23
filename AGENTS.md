@@ -63,6 +63,7 @@
    * **`frontend-impl`:** работает строго в `frontend/`. Реализует методы API-клиента (`frontend/src/shared/api.js` или локальные `api.js`), управление состоянием (`frontend/src/shared/stores/`) и Vue-компоненты строго по контракту от координатора.
 4. **Проверка (`reviewer`):**
    * Сверяет имена полей в сериализаторах DRF с полями, которые отправляет и читает фронтенд на Vue.
+5. Запуск полного пайплайна делается только с явного согласия пользователя, каждый раз перед запуском нужно получить подтверждение.
 
 ### Общее правило синхронизации между сессиями
 * При работе над многоэтапной задачей координатор сохраняет утверждённый JSON-контракт API в `/fleet context`, а по запросу «подготовь хэндофф» — сбрасывает статус в `.codewhale/handoff.md` для переноса через Git.
@@ -113,3 +114,91 @@
 * Не устанавливать новые npm- или pip-пакеты, если задача решается уже установленными в проекте библиотеками.
 * После внесения правок проверять синтаксис и запускать релевантные проверки: `python manage.py check`, тесты затронутого Django-приложения и `npm run build` в `frontend/` для изменений фронтенда.
 * Не трогать `nuxt-app/` и не переводить SPA на Nuxt: это решение зафиксировано в `frontend/docs/migration-plan.md`.
+
+---
+
+## 7. Тестовые учётные записи (локальная БД `db.sqlite3`)
+
+Создано 2026-12-22 для проверки UI (`/selector/complex`, админ-страницы) на локальной базе.
+**Только для локальной разработки/тестов; в прод не переносить.**
+
+| Параметр | Значение |
+|---|---|
+| Логин | `test100500` |
+| Пароль | `123456` |
+| Вход | `POST /api/auth/login/` (`{login, password}`) или форма `/login` |
+| Профиль `ProjectCustomerUser` | id=9, customer «Архимед» (id=1), активен |
+| Роль | `system_admin` (раздел `admin_section` не входит) |
+| Системная группа | `administrators` (управление `configurator.*`, `ai.*` и т.д.) |
+| Django User | `cust_1_test100500` (`is_staff=True`, `is_superuser=False`) |
+
+Особенности:
+- `is_staff=True` у Django User нужен для `IsAdminUser`-эндпоинтов `/api/ai-assistant/*`
+  (equipment-types, composition-groups), без которых не открывается `/selector/complex`.
+- Пароль задан и в `ProjectCustomerUser`, и в Django User (как в `CustomerUserAdminView`).
+- Проверено на живом сервере `localhost:8000`: вход `200`, `/api/auth/me/` — 200
+  (`system_groups=['administrators']`), `/api/ai-assistant/equipment-types/` — 200 (25),
+  `/api/ai-assistant/composition-groups/` — 200 (13), `/api/configurator/assemblies/?status=draft` — 200.
+  `/api/admin/customers/...` — 403 (нет секции `admin_section`).
+- Пароль простой: использовать только локально.
+
+---
+
+## 8. Незавершённые задачи и следующие шаги (на 2026-12-23)
+
+### Комплексный подбор `/selector/complex` — что сделано в этой сессии
+
+1. **Форма требований компонента (`ComplexSelectionPage.vue`)**:
+   - починен `onFieldChange` (был обрывок `Math.max(...[String(v => a)])`);
+   - заглушка «— Не указано —» больше не попадает в `own_requirements`
+     (`isBlankRaw`, `isBlankValue`); выбор значения, равного авто-значению
+     (cascade/global), не создаёт own-переопределение;
+   - `fieldOptions` даёт уникальные `_key` для опций; `exd_id`-массив
+     показывается одной опцией с описанием выбора.
+2. **Взрывозащита кабельного ввода**: добавлен
+   `CableGland._get_exd_id_options()` (`cable_glands/models/cg_actual.py`) —
+   `GET /api/configurator/equipment-types/12/filter-schema/` отдаёт 27 опций
+   `exd_id` вместо сырого `2,4,16,67,78`.
+3. **Фильтр по пустым значениям** (`configurator/services/filter_engine.py`):
+   `_is_empty_filter_param` — «— Не указано —»/null/'' не перекрывают
+   cascade/global и не валят ORM (`Field 'id' expected a number`).
+4. **Карточки кандидатов**: «Точное соответствие» и «Совместимые» в
+   `ComplexSelectionPage.vue` рендерятся переиспользуемым `EngineerProductCard`;
+   `_serialize_catalog_candidate` отдаёт `to_values_dict` + `sku_id`
+   (`list_title`, `list_params`, `images`).
+
+### Что осталось сделать
+
+- **Почистить загрязнённые `own_requirements`** в рабочей БД (значения
+  `'— Не указано —'`): `ComponentRequirement` id 5270, 5115, 5093 (удалить
+  такие ключи или обнулить). Фронт больше не пишет заглушку, но старые
+  записи в `db.sqlite3` остались.
+- **Глушители не подбираются** — это данные каталога, не баг фильтра:
+  - в `PneumaticSilencer` 26 активных записей, все резьбы только G
+    (`thread_id` 8/9/10/11/18/20, тип G), под `NPT 1/4"` (`thread_id=1`)
+    глушителей нет вообще;
+  - `model_line.temp_min` глушителей только `-40` или `-20`, а глобальное
+    `temp_min=-60` через правило `temperature_min` даёт `temp_min__lte=-60`
+    → 0 кандидатов;
+  - нужно доменное решение: добавить глушители NPT / расширить температурный
+    диапазон в справочнике, либо разрешить релаксацию `temp_min` для глушителей
+    (ParameterRule `temperature_min` уже имеет `relaxation_strategy=step`, но
+    `filter_by_requirements` релаксацию не применяет — только `apply_filters_and_split`).
+- **UI-смоук в браузере** (Playwright, `test100500/123456`) по карточкам,
+  выбору кандидата кликом и селекту взрывозащиты не выполнен: нужен рестарт
+  dev-сервера/проверка вручную.
+- **Сценарная модель глобальных требований** — план в `derivation-rules.md` §21.
+- **Мёртвые/спорные правила**: правила 32/33 (self-target directional-valve),
+  правило 70 (пустой `source_product_field` не видно в дереве редактора),
+  дубль правил 23/62, условия 29/70 на `global.exd_selection.*` вне селектора.
+- `recompute_all_derivations` сбрасывает выбор потомка при изменении
+  `cascade_params`.
+- **`db.sqlite3` не коммитить** (локальный тестовый аккаунт и правки данных).
+- **`ai/ai`** — огромный diff не нашего производства, не трогать.
+
+### Проверки перед завершением
+
+- `python configurator/tests/runtests.py` — 57 OK (skipped=1).
+- `python manage.py check` — no issues.
+- `cd frontend && npm run build` — собрано.
+

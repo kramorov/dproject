@@ -46,7 +46,8 @@ class FK_CascadeFilterTest(TestCase):
             code='_TFCB', defaults={'name': '_TEST_FK_CASCADE_EQ'}
         )
         cls.line = PneumaticFittingModelLine.objects.create(
-            name='_Test Line', code='_TL', brand=cls.brand, equipment_type=cls.eq_type
+            name='_Test Line', code='_TL', brand=cls.brand, equipment_type=cls.eq_type,
+            temp_min=-60,
         )
 
         # Фитинги
@@ -155,3 +156,54 @@ class FK_CascadeFilterTest(TestCase):
     def test_NPT_compatible_is_only_self(self):
         ids = set(self.npt.get_compatible_ids())
         self.assertEqual(ids, {self.npt.id})
+
+    # =================================================================
+    # РЕГРЕССИЯ: приоритет split-фильтра (thread/function > числовые)
+    # apply_filters_and_split должен делить «точное/совместимое» по
+    # резьбе, даже если одновременно задан числовой temp_min (который
+    # идёт позже в списке фильтров). Без фикса temp_min перекрывал
+    # thread_id и точное G уезжало в «совместимые».
+    # =================================================================
+
+    def test_split_priority_thread_over_temp(self):
+        """thread_id (THREAD_COMPATIBLE) — базис разделения даже при temp_min."""
+        result = PneumaticFitting.apply_filters_and_split(
+            params={
+                'brand_id': self.brand.id,
+                'thread_id': self.g_34.id,
+                'temp_min': -60,
+                'show_compatible': 'true',
+                'limit': 100,
+            },
+            filter_definitions=PneumaticFitting.FILTER_DEFINITIONS,
+        )
+        exact = {r['code'] for r in result['data']}
+        compatible = {r['code'] for r in result.get('compatible_data', [])}
+        self.assertEqual(result.get('split_filter'), 'thread_id')
+        self.assertEqual(exact, {'_F_G34'})
+        self.assertEqual(compatible, {'_F_R34'})
+
+    def test_split_falls_back_to_temp_without_thread(self):
+        """Без резьбового фильтра базисом разделения становится temp_min."""
+        cold_line = PneumaticFittingModelLine.objects.create(
+            name='_Test Line Cold', code='_TLC', brand=self.brand,
+            equipment_type=self.eq_type, temp_min=-70,
+        )
+        PneumaticFitting.objects.create(
+            name='_Fit Cold G 3/4', code='_F_COLD_G34',
+            model_line=cold_line, thread=self.g_34,
+        )
+        result = PneumaticFitting.apply_filters_and_split(
+            params={
+                'brand_id': self.brand.id,
+                'temp_min': -60,
+                'show_compatible': 'true',
+                'limit': 100,
+            },
+            filter_definitions=PneumaticFitting.FILTER_DEFINITIONS,
+        )
+        exact = {r['code'] for r in result['data']}
+        compatible = {r['code'] for r in result.get('compatible_data', [])}
+        self.assertEqual(result.get('split_filter'), 'temp_min')
+        self.assertEqual(exact, {'_F_G34', '_F_R34', '_F_G18', '_F_R18', '_F_N14'})
+        self.assertEqual(compatible, {'_F_COLD_G34'})

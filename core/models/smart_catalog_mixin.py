@@ -142,7 +142,11 @@ class SmartCatalogMixin(models.Model):
             if lookup and converted_value is not None:
                 queryset = queryset.filter(**{lookup: converted_value})
                 filters_applied[fd.param_name] = value
-                # Запомнить точный ID для разделения выдачи (thread / function)
+                # Запомнить точный ID для разделения выдачи (thread / function).
+                # Легаси Streamlit-путь: разделение ведётся только по резьбе/функции,
+                # числовые фильтры (temp_min/pressure) его не перекрывают — как и в
+                # apply_filters_and_split. При нескольких совместимых FK выигрывает
+                # последний в списке.
                 if fd.filter_type in (FilterType.THREAD_COMPATIBLE, FilterType.FUNCTION_COMPATIBLE) and not fd.is_parent_filter:
                     split_fk_id = int(value)
                     split_fk_field = fd.model_field + '_id'  # thread → thread_id, function → function_id
@@ -263,10 +267,28 @@ class SmartCatalogMixin(models.Model):
                 queryset = queryset.filter(**{lookup: converted})
                 filters_applied[fd.param_name] = value
 
-                # Remember the LAST splittable filter for classification
+                # Remember the splittable filter for classification.
+                # Thread/function compatibility (G↔R, 3/2↔5/2) is the most
+                # meaningful basis for «точное / совместимое»: numeric range
+                # filters (temp_min/max, pressure, ...) must NOT override it
+                # (e.g. temp_min=-60 alongside thread_id=G1/4 used to split by
+                # temperature and put the exact G1/4 thread into «совместимые»).
+                # Otherwise keep legacy «last splittable» behaviour.
+                # NOTE: when two filters of the same «thread/function» class are
+                # both active (e.g. thread_id and function_id in one set), the
+                # later one in filter_definitions wins — there is no explicit
+                # thread-over-function precedence yet; revisit if a set ever
+                # mixes both.
                 if fd.supports_split() and not getattr(fd, 'is_parent_filter', False):
-                    split_fd = fd
-                    split_raw_value = value
+                    is_thread_fn = fd.filter_type in (
+                        FilterType.THREAD_COMPATIBLE, FilterType.FUNCTION_COMPATIBLE,
+                    )
+                    current_is_thread_fn = split_fd is not None and split_fd.filter_type in (
+                        FilterType.THREAD_COMPATIBLE, FilterType.FUNCTION_COMPATIBLE,
+                    )
+                    if is_thread_fn or not current_is_thread_fn:
+                        split_fd = fd
+                        split_raw_value = value
 
         # Фильтры могут идти через JOIN (например, профиль сигналов) —
         # убираем дубликаты строк до поиска и пагинации

@@ -12,7 +12,7 @@ configurator/services/condition.py
 Операторы (промоушн ConfigRuleOperator из slots-системы core/models/
 config_pattern.py):
 
-    exact, not_exact, icontains, gte, lte, in, not_in, is_set
+    exact, not_exact, icontains, gte, lte, in, not_in, is_set, is_not_set
 
 ``field`` — путь к значению в контексте (разделитель ``.`` или ``__``).
 Контекст строится из трёх пространств имён плюс плоский фоллбэк продукта:
@@ -32,7 +32,7 @@ from typing import Any, Optional
 # Операторы, поддерживаемые грамматикой when.
 OPERATORS = {
     "exact", "not_exact", "icontains", "gte", "lte",
-    "in", "not_in", "is_set",
+    "in", "not_in", "is_set", "is_not_set",
 }
 
 # Логические ключи композиции.
@@ -90,6 +90,9 @@ def compare(operator: str, actual: Any, expected: Any) -> bool:
 
     if op == "is_set":
         return not _is_blank(actual)
+
+    if op == "is_not_set":
+        return _is_blank(actual)
 
     if op == "not_exact":
         return not _eq(actual, expected)

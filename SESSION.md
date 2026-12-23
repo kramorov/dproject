@@ -1047,3 +1047,68 @@ designation, manual}`. `temp_min`/`temp_max` остаются для фильт�
 Проверил client_requests: старые per-type модели требований удалены (0013),
 дублирования нет; значения живут в AssemblyRequirements.global_requirements.
 Полный план — derivation-rules.md §21 (контракт JSON, backend/frontend, этапы, риски).
+
+---
+
+# SESSION — 2026-12-22 (Derivation Rules: is_not_set, попап-хелпер, копирование)
+
+- condition.py: оператор is_not_set («Не задано») = _is_blank (пусто/sentinel).
+- ConditionBuilder.vue: пункт «Не задано», без поля значения; работает и для switch.
+- PipelineConfigPage.vue: попап «?» — перенос строк (снят унаследованный nowrap),
+  закрытие по клику вне .dr-help-wrap или через 3 с; кнопка ⧉ копирует правило
+  в том же типе оборудования, code очищается → сервер даёт base-2, base-3.
+- Тесты: test_is_not_set, test_duplicate_rule_code_gets_suffix.
+- Проверено: runtests.py 57 OK (skipped=1), manage.py check OK, npm run build OK.
+
+
+---
+
+# SESSION — 2026-12-22 (selector/complex: проброс глобальных требований в форму компонента)
+
+- **Диагноз:** сервер считает глобальные правила для «Соленоидный клапан» корректно
+  (requirement_sources: exd_id=[2,4,16,67,78], ip_id=5, work_temp_min=-60; фильтр
+  даёт 40 точных кандидатов). Ломается отображение: saveGlobalReqs в
+  ComplexSelectionPage.vue делал PATCH и выбрасывал ответ; assembly оставался
+  со старыми (пустыми после создания) requirement_sources, поэтому форма
+  компонента не видела глобальные значения до «Обновить»/перезагрузки.
+- **Фикс:** ответ PATCH применяется к assembly + _syncSelectedComponent()
+  (own/cascade/requirement_sources/filterResults выбранного узла);
+  refreshAssembly тоже синхронизирует выбранный компонент.
+- **exd_id-список в форме:** fieldOptions показывает массив совместимых id
+  одной опцией с описанием выбора (exd_selection.description), а не — 2,4,… —.
+- Проверено: API-сценарий POST→PATCH на копии БД (до фикса requirement_sources
+  пусты до PATCH, после — заполнены); 
+runtests.py 57 OK, manage.py check OK,
+  npm run build OK. Живой браузерный тест не выполнен: Playwright-контекст не
+  пропускает sessionid-cookie (403 на /ai-assistant/*), логин пользователя неизвестен.
+
+
+---
+
+# SESSION — 2026-12-22 (тестовый аккаунт test100500)
+
+- В локальной БД создан тестовый вход: login test100500, password 123456
+  (ProjectCustomerUser id=9, customer «Архимед» id=1, роль system_admin,
+  группа administrators; Django User cust_1_test100500, is_staff=True,
+  is_superuser=False — is_staff нужен для IsAdminUser на /api/ai-assistant/*).
+- Проверено на живом сервере localhost:8000: POST /api/auth/login/ -> 200,
+  неверный пароль -> 400; /api/auth/me/ 200, /api/ai-assistant/equipment-types/ 200 (25),
+  /api/ai-assistant/composition-groups/ 200 (13), /api/configurator/ip-options/ 200 (6),
+  /api/configurator/assemblies/ 200, /api/configurator/admin/derivation-rules/ 200 (42).
+- Информация о логине/пароле занесена в AGENTS.md §7 (пометка: только локально).
+
+---
+
+# SESSION — 2026-12-22 (exact/compatible split + гонка фильтра по резьбе)
+
+- **Баг split** (`core/models/smart_catalog_mixin.py`): базис разделения
+  exact/compatible — последний splittable-фильтр; `temp_min` перекрывал
+  `thread_id`, из-за чего точный фитинг CLMA-8M-4G (G 1/4") уходил в «Совместимые».
+  Теперь приоритет у `THREAD_COMPATIBLE`/`FUNCTION_COMPATIBLE`. Проверено: CR 5256
+  → exact `[CLMA-8M-4G]`, compatible `[CMC-8M-4R, CLMA-8M-4R]`, split=thread_id.
+- **Гонка фильтров** (`frontend/src/shared/composables/useCatalog.js`):
+  `onFilterChange` батчит несколько change одного тика в один `fetchData()`;
+  `fetchSeq` отбрасывает устаревшие ответы. Проверено в браузере (Playwright):
+  фитинги G→G1/4 — один запрос, 38; кабельные вводы NPT 1/2"→67, NPT 3/4"→82.
+- Тесты: `configurator/tests/runtests.py` 57 OK; `pneumatic_fittings.tests.test_fk_cascade`
+  10 OK; `test_kind_catalogs` exit 0; `manage.py check` OK; `npm run build` OK.

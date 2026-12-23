@@ -28,6 +28,7 @@ from core.models.catalog_serializer import CatalogSerializerMixin
 from core.models.smart_catalog_mixin import SmartCatalogMixin
 from sku.models import SKUMixin
 from options.models import ChosenExdRowMixin
+from params.exd_models import ExdOption
 
 from .cg_item_fields import CG_ITEM_TEMPLATE_FIELDS
 
@@ -360,6 +361,19 @@ class CableGland(CatalogSerializerMixin, SmartCatalogMixin, TemplateMixin,
     # _get_effective_exd_row / get_exd_display / get_exd_short_list / exd_encoding
     # приходят из ChosenExdRowMixin.
     exd_through_model = 'cable_glands.CableGlandExdOption'
+
+    @classmethod
+    def _get_exd_id_options(cls):
+        """Опции фильтра Exd — все активные ExdOption (CUSTOM data source).
+
+        Без этого метода фильтр взрывозащиты в форме требований остаётся
+        без options и фронт рисует текстовый input со сырым списком id
+        ("2,4,16,67,78") вместо селекта с описанием выбранной защиты.
+        """
+        return [
+            {'id': obj.id, 'name': obj.name or obj.code or str(obj), 'code': obj.code or ''}
+            for obj in ExdOption.objects.filter(is_active=True).order_by('name')
+        ]
 
     @property
     def get_ip_display(self) -> str:

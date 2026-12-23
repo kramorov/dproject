@@ -711,3 +711,101 @@ exact=0, а для отчёта «что заказано по параметр�
   аксессуары (FittingPattern) или только статичные узлы CG.
 - Условие `pipe_diameter` «для всех фитингов» — проверка по набору типов, а не по
   одному полю.
+
+---
+
+## 22. Условие «Не задано», попап-хелпер и копирование правила (2026-12-22)
+
+- **Оператор is_not_set («Не задано»)** — обратный к is_set:
+  configurator/services/condition.py (OPERATORS, compare → _is_blank).
+  Пустым считается None, '', [], {} и sentinel'ы _none_/_empty_.
+  В ConditionBuilder.vue добавлен пункт is_not_set / «Не задано» без поля
+  значения (как is_set); работает и в «Если» правила, и в ветках switch.
+- **Попап «?» у «Если»** (PipelineConfigPage.vue): текст не помещался, потому
+  что наследовал white-space: nowrap от .dr-if-label; заданы
+  white-space: normal, overflow-wrap: anywhere, width: max-content
+  и max-width: min(320px, 60vw). Закрытие: клик по любому месту вне
+  .dr-help-wrap (pointerdown на document) или автоматически через 3 с;
+  таймер и слушатель снимаются при закрытии и onBeforeUnmount.
+- **Копирование правила** — кнопка ⧉ в шапке карточки. Копия остаётся в том же
+  (Source, scope, Field) — т.е. в выбранном типе оборудования; id и code
+  очищаются, сервер DerivationRule.save() присваивает уникальный код
+  base-2, base-3, … (source->target:param-N). Так копия отличима от
+  оригинала по коду без ручного префикса «Копия».
+- **Тесты:** test_is_not_set, test_duplicate_rule_code_gets_suffix.
+
+### Проверено
+
+- python configurator/tests/runtests.py — 57/57 OK (skipped=1).
+- python manage.py check — no issues.
+- npm run build в frontend/ — собрано.
+
+
+---
+
+## 23. selector/complex: глобальные правила в форме компонента (2026-12-22)
+
+Симптом: на «Соленоидный клапан» глобальные требования (Exd/IP/температура)
+не появлялись в форме даже у самого клапана.
+
+Причина: бэкенд считает всё верно (global->directional-valve:exd_id/ip_id/
+work_temp_min; фильтр возвращает 40 точных кандидатов), но фронт
+ComplexSelectionPage.vue в saveGlobalReqs после PATCH не забирал ответ:
+this.assembly оставался снимком, полученным при создании (глобалы пустые,
+requirement_sources пуст), поэтому selectComponent копировал в форму старые
+данные до нажатия «Обновить» или перезагрузки.
+
+Исправлено:
+- saveGlobalReqs: ответ PATCH присваивается assembly, затем
+  _syncSelectedComponent() обновляет ownReqs/cascadeReqs/requirementSources/
+  filterResults выбранного узла;
+- refreshAssembly: тоже вызывает _syncSelectedComponent();
+- fieldOptions: если effective-значение поля — массив (exd_id = список
+  совместимых id из global.exd), он показывается одной опцией с описанием
+  выбора (exd_selection.description), а не строкой — 2,4,… —;
+  onFieldChange ищет опцию по fieldOptions(field).
+
+---
+
+## 24. Точное/совместимое разделение: базис — резьба, а не температура (2026-12-22)
+
+Симптом: в комплексном подборе соленоидного клапана RPA10A122GF.24DC
+фитинг CLMA-8M-4G (G 1/4", точное совпадение по резьбе) попадал в «Совместимые»,
+а «Точное соответствие» было пустым (0).
+
+Причина: `apply_filters_and_split` запоминал **последний** splittable-фильтр:
+`temp_min` (order 10) шёл после `thread_id` (order 8) и перехватывал
+классификацию. У фитинга `model_line.temp_min=-196` при запросе `-60`
+`classify_match` давал `compatible` → все кандидаты уезжали в «Совместимые».
+
+Исправлено (`core/models/smart_catalog_mixin.py`): резьбовые/функциональные
+фильтры (`THREAD_COMPATIBLE`, `FUNCTION_COMPATIBLE`) имеют приоритет как базис
+разделения; числовые (temp/pressure) не перекрывают их. Если таких нет —
+прежнее «последний splittable».
+
+Результат для CR 5256 (`fitting-thread-pipe`, запрос `thread_id=8` G 1/4):
+точное — `CLMA-8M-4G`, совместимые — `CMC-8M-4R`, `CLMA-8M-4R`;
+`split_filter=thread_id`.
+
+---
+
+## 25. Фильтр по резьбе в каталогах: гонка запросов (2026-12-22)
+
+Симптом: в инженерном подборе фитингов/кабельных вводов фильтр по резьбе
+срабатывал не с первого раза.
+
+Причина: `ThreadFilter` при выборе размера эмитит два события в одном тике
+(`thread_type_id` и `thread_id`), `EngineerFilterBar` отправлял два PATCH-подобных
+`change` подряд, `useCatalog.onFilterChange` на каждый вызывал `fetchData()`
+сразу — два параллельных запроса. Более старый (широкий) ответ мог прийти
+последним и перетереть свежий результат (гонка).
+
+Исправлено (`frontend/src/shared/composables/useCatalog.js`):
+- `onFilterChange` сливает изменения одного тика в один `fetchData()`
+  (microtask-батчинг);
+- `fetchData` получил счётчик `fetchSeq`: устаревшие ответы игнорируются
+  (последний запрос выигрывает), `loading` снимается только актуальным.
+
+Проверено в браузере: выбор G → G 1/4" отправляет `thread_type_id=2&thread_id=8`
+одним запросом, «Найдено: 38»; в кабельных вводах выбор резьбы NPT 1/2" → 67,
+затем NPT 3/4" → 82.

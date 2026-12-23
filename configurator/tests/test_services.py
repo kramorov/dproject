@@ -717,6 +717,39 @@ class DerivationRuleExtendedTest(unittest.TestCase):
                 self._resolve(rule, global_={'exd': empty}), {}, repr(empty),
             )
 
+    def test_is_not_set(self):
+        """is_not_set — обратный к is_set: срабатывает только на пустом/незаданном."""
+        rule = self._rule(
+            source_type=self.lsb_et, target_type=self.cg_et,
+            source_scope='global', source_product_field='exd',
+            target_param='body_material',
+            transform_mode='constant', transform_config='carbon-steel',
+            condition={'field': 'global.exd', 'operator': 'is_not_set'},
+        )
+        self.assertEqual(
+            self._resolve(rule, global_={'exd': [2, 4]}), {},
+        )
+        for empty in (None, [], ['_none_'], ['_empty_'], '_none_', '_empty_', ''):
+            self.assertEqual(
+                self._resolve(rule, global_={'exd': empty}),
+                {'body_material': 'carbon-steel'}, repr(empty),
+            )
+
+    def test_duplicate_rule_code_gets_suffix(self):
+        """Копия правила (code='') получает уникальный код с суффиксом -2."""
+        first = self._rule(
+            code='', source_type=self.lsb_et, target_type=self.cg_et,
+            source_scope='own', source_product_field='flow',
+            target_param='tube_d',
+        )
+        second = self._rule(
+            code='', source_type=self.lsb_et, target_type=self.cg_et,
+            source_scope='own', source_product_field='flow',
+            target_param='tube_d',
+        )
+        self.assertTrue(first.code.endswith('lsb->cable-gland:tube_d'))
+        self.assertEqual(second.code, first.code + '-2')
+
     def test_list_aware_not_exact(self):
         """not_exact на списке сравнивает поэлементно (не строковое repr)."""
         rule = self._rule(

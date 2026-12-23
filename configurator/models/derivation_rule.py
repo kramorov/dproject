@@ -116,7 +116,7 @@ class DerivationRule(models.Model):
             'null — срабатывает всегда. Одно условие: '
             '{"field": "actuator_variety", "operator": "exact", "value": "SR"}. '
             'Композиция: {"all": [...], "any": [...]}. Операторы: exact, '
-            'not_exact, icontains, gte, lte, in, not_in, is_set.'
+            'not_exact, icontains, gte, lte, in, not_in, is_set, is_not_set.'
         ),
     )
 

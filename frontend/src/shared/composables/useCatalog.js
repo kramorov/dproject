@@ -44,6 +44,8 @@ export function useCatalog(api, opts = {}) {
   const search = ref('')
 
   let searchTimer = null
+  let fetchSeq = 0 // guard от устаревших ответов (последний запрос выигрывает)
+  let changeScheduled = false
 
   // --- Фильтры ---
   async function loadFilters() {
@@ -90,7 +92,15 @@ export function useCatalog(api, opts = {}) {
   function onFilterChange(key, value) {
     activeFilters[key] = value
     offset.value = 0
-    fetchData()
+    // Несколько изменений в одном тике (ThreadFilter эмитит thread_type_id и
+    // thread_id подряд) сливаются в ОДИН запрос — иначе параллельные запросы
+    // гоняются и на экран может прийти устаревший (более широкий) результат.
+    if (changeScheduled) return
+    changeScheduled = true
+    Promise.resolve().then(() => {
+      changeScheduled = false
+      fetchData()
+    })
   }
 
   function toggleCompatible(val) {
@@ -154,6 +164,7 @@ export function useCatalog(api, opts = {}) {
 
   // --- Загрузка ---
   async function fetchData() {
+    const seq = ++fetchSeq
     loading.value = true
     try {
       syncVisibility()
@@ -182,6 +193,7 @@ export function useCatalog(api, opts = {}) {
       }
 
       const r = await (mode === 'engineer' ? api.getEngineer(params) : api.list(params))
+      if (seq !== fetchSeq) return // ответ устарел — уже ушёл более свежий запрос
       const body = r.data || {}
 
       items.value = body.data || []
@@ -196,13 +208,15 @@ export function useCatalog(api, opts = {}) {
 
       if (onData) onData(items.value)
     } catch (e) {
+      if (seq !== fetchSeq) return
       console.error('[useCatalog] Failed to load data', e)
       items.value = []
       compatibleData.value = []
       groups.value = []
       total.value = 0
+    } finally {
+      if (seq === fetchSeq) loading.value = false
     }
-    loading.value = false
   }
 
   return {

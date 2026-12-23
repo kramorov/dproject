@@ -2,7 +2,7 @@
 <!-- Карточка для EngineerSelection. Единый шаблон: изображение + блок информации
      о модели (PaModelInfoBlock) + «Блок купить» (PaBuyBlock). Без чипсов опций. -->
 <template>
-  <div class="eng-card" @click="emit('select', item.id)">
+  <div class="eng-card" :class="{ 'eng-card--selected': selected }" @click="emit('select', item.id)">
     <div class="eng-card__image">
       <ProgressiveImage
         v-if="imagePreview || imageFull"
@@ -27,6 +27,7 @@ import PaBuyBlock from '@/shared/components/catalog/PaBuyBlock.vue'
 const props = defineProps({
   item: { type: Object, required: true },
   price: { type: Object, default: null },
+  selected: { type: Boolean, default: false },
 })
 
 const emit = defineEmits(['select'])
@@ -55,6 +56,10 @@ const imageFull = computed(() => {
 .eng-card:hover {
   box-shadow: 0 4px 16px rgba(0,0,0,.06);
   border-color: var(--cat-primary, #2563eb);
+}
+.eng-card--selected {
+  border-color: #5cb85c;
+  background: #f0fff0;
 }
 
 .eng-card__image {

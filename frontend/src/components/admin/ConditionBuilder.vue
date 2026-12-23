@@ -21,7 +21,7 @@
         <option v-for="o in OPERATORS" :key="o.value" :value="o.value">{{ o.label }}</option>
       </select>
 
-      <template v-if="operator && operator !== 'is_set'">
+      <template v-if="operator && operator !== 'is_set' && operator !== 'is_not_set'">
         <input
           v-if="operator === 'in' || operator === 'not_in'"
           v-model="valueText"
@@ -73,6 +73,7 @@ const OPERATORS = [
   { value: 'in', label: 'В списке' },
   { value: 'not_in', label: 'Не в списке' },
   { value: 'is_set', label: 'Задано' },
+  { value: 'is_not_set', label: 'Не задано' },
 ]
 
 const props = defineProps({
@@ -163,7 +164,7 @@ function buildValue() {
     const n = Number(valueText.value)
     return Number.isFinite(n) && valueText.value !== '' ? n : valueText.value
   }
-  if (operator.value === 'is_set') return null
+  if (operator.value === 'is_set' || operator.value === 'is_not_set') return null
   return valueText.value
 }
 
@@ -205,7 +206,7 @@ function onToggleAlways(e) {
 }
 
 function onOperatorChange() {
-  if (operator.value === 'is_set') valueText.value = ''
+  if (operator.value === 'is_set' || operator.value === 'is_not_set') valueText.value = ''
   emitChange()
 }
 

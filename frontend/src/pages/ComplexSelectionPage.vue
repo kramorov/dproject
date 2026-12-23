@@ -194,7 +194,7 @@
                           :disabled="isFixed"
                           @change="onFieldChange(field, $event)">
                     <option :value="null">— Не указано —</option>
-                    <option v-for="opt in fieldOptions(field)" :key="opt.id" :value="opt.id">{{ opt.name }}</option>
+                    <option v-for="opt in fieldOptions(field)" :key="opt._key" :value="opt.id">{{ opt.name }}</option>
                   </select>
                   <input v-else-if="isNumeric(field)" type="number"
                          :value="effectiveValue(field)"
@@ -230,22 +230,13 @@
                   <span class="count-badge">{{ exactCandidates.length }}</span>
                 </h4>
                 <div v-if="exactCandidates.length" class="candidates">
-                  <div v-for="c in exactCandidates" :key="c.id"
-                       class="candidate-card"
-                       :class="{ selected: isCandidateSelected(c) }">
-                    <div>
-                      <strong>{{ c.name || c.code }}</strong>
-                      <code>{{ c.code }}</code>
-                      <div v-if="c.score != null" class="candidate-meta">
-                        ⭐ Score: {{ Number(c.score).toFixed(1) }}
-                        <span v-if="c.spring_margin != null">| 📊 Запас: {{ Number(c.spring_margin).toFixed(0) }} Нм</span>
-                      </div>
-                    </div>
-                    <button class="btn-select" @click="selectProduct(c.id)"
-                            :disabled="selecting === c.id || isFixed">
-                      {{ isCandidateSelected(c) ? '✓ Выбран' : 'Выбрать' }}
-                    </button>
-                  </div>
+                  <EngineerProductCard
+                    v-for="c in exactCandidates" :key="c.id"
+                    :item="c"
+                    :price="c.price || null"
+                    :selected="isCandidateSelected(c)"
+                    @select="pickCandidate(c)"
+                  />
                 </div>
                 <p v-else class="hint">Нет точных соответствий</p>
               </div>
@@ -257,22 +248,13 @@
                   <span class="count-badge">{{ compatibleCandidates.length }}</span>
                 </button>
                 <div v-if="compatExpanded" class="candidates">
-                  <div v-for="c in compatibleCandidates" :key="c.id"
-                       class="candidate-card"
-                       :class="{ selected: isCandidateSelected(c) }">
-                    <div>
-                      <strong>{{ c.name || c.code }}</strong>
-                      <code>{{ c.code }}</code>
-                      <div v-if="c.score != null" class="candidate-meta">
-                        ⭐ Score: {{ Number(c.score).toFixed(1) }}
-                        <span v-if="c.spring_margin != null">| 📊 Запас: {{ Number(c.spring_margin).toFixed(0) }} Нм</span>
-                      </div>
-                    </div>
-                    <button class="btn-select" @click="selectProduct(c.id)"
-                            :disabled="selecting === c.id || isFixed">
-                      {{ isCandidateSelected(c) ? '✓ Выбран' : 'Выбрать' }}
-                    </button>
-                  </div>
+                  <EngineerProductCard
+                    v-for="c in compatibleCandidates" :key="c.id"
+                    :item="c"
+                    :price="c.price || null"
+                    :selected="isCandidateSelected(c)"
+                    @select="pickCandidate(c)"
+                  />
                 </div>
               </div>
 
@@ -326,10 +308,11 @@ import { marked } from 'marked'
 import DOMPurify from 'dompurify'
 import ClimateFilter from '@/shared/components/ClimateFilter.vue'
 import ExdFilter from '@/shared/components/ExdFilter.vue'
+import EngineerProductCard from '@/shared/components/catalog/EngineerProductCard.vue'
 
 export default {
   name: 'ComplexSelectionPage',
-  components: { ClimateFilter, ExdFilter },
+  components: { ClimateFilter, ExdFilter, EngineerProductCard },
   data() {
     return {
       equipmentTypes: [],
@@ -339,6 +322,7 @@ export default {
       selectedComponentId: null,
       globalReqs: { temp_min: null, temp_max: null, climate_selection: null, exd: null, exd_exact_id: null, exd_selection: null, ip: null },
       globalSaveTimer: null,
+      globalSyncSeq: 0,
       ipOptions: [],
       globalExpanded: true,
       exdDescription: '',
@@ -577,6 +561,7 @@ export default {
       try {
         const { data } = await api.get(`/configurator/assemblies/${this.assembly.id}/`)
         this.assembly = data
+        this._syncSelectedComponent()
       } catch (e) { console.warn('Refresh failed', e) }
     },
 
@@ -741,6 +726,11 @@ export default {
       return sid != null && sid === c.id
     },
 
+    pickCandidate(c) {
+      if (this.isFixed || this.selecting === c.id) return
+      this.selectProduct(c.id)
+    },
+
     isNodeDisabled(node) {
       // Компоненты активны сразу: подбор идёт по глобальным + собственным
       // требованиям, выбор родителя лишь уточняет (каскад). Блокируем только
@@ -806,8 +796,19 @@ export default {
     },
     onIpChange(event) {
       const raw = event.target.value
-      this.globalReqs.ip = (raw === '' || raw == null) ? null : Number(raw)
+      this.globalReqs.ip = this.isBlankRaw(raw) ? null : Number(raw)
       this.saveGlobalReqs()
+    },
+    isBlankRaw(raw) {
+      // Vue <option :value="null"> отдаёт в event.target.value текст опции
+      // («— Не указано —») или строку 'null' — трактуем как «не задано».
+      return raw === '' || raw == null || raw === 'null' || raw === '— Не указано —'
+    },
+    isBlankValue(value) {
+      if (value === null || value === undefined || value === '') return true
+      if (Array.isArray(value)) return value.length === 0
+      if (typeof value === 'string') return this.isBlankRaw(value.trim())
+      return false
     },
     saveGlobalReqs() {
       if (!this.assembly || this.isFixed) return
@@ -815,13 +816,34 @@ export default {
       // Дебаунс: onExdChange/onExdExact/onExdSelection (и другие глобальные
       // поля) срабатывают подряд — сливаем в один PATCH.
       clearTimeout(this.globalSaveTimer)
+      const seqAtSend = this.globalSyncSeq
       this.globalSaveTimer = setTimeout(async () => {
         try {
-          await api.patch(`/configurator/assemblies/${assemblyId}/`, {
+          const { data } = await api.patch(`/configurator/assemblies/${assemblyId}/`, {
             global_requirements: this.globalReqs,
           })
+          // Если за время полёта PATCH пользователь успел нажать «Подобрать»
+          // (runFilter → filter_results) или изменить поле (saveOwnReqs → ownReqs),
+          // локальное состояние новее ответа — не перетираем его данными из БД.
+          if (seqAtSend !== this.globalSyncSeq) return
+          // Ответ PATCH несёт пересчитанные requirement_sources (глобальные
+          // правила) и cascade_params потомков — иначе до перезагрузки форма
+          // компонента показывала бы старые (пустые) данные.
+          if (data && data.components) {
+            this.assembly = data
+            this._syncSelectedComponent()
+          }
         } catch (e) { console.warn('Save global', e) }
       }, 150)
+    },
+    _syncSelectedComponent() {
+      if (!this.selectedComponentId) return
+      const node = this.flatTree.find(n => n.id === this.selectedComponentId)
+      if (!node) return
+      this.ownReqs = { ...(node.own_requirements || {}) }
+      this.cascadeReqs = { ...(node.cascade_params || {}) }
+      this.requirementSources = { ...(node.requirement_sources || {}) }
+      this.filterResults = node.filter_results || null
     },
 
     // ── Компонент ──
@@ -947,40 +969,65 @@ export default {
     // перекрывает каскад.
     effectiveValue(field) {
       const k = field.param_name
-      const own = this.ownReqs[k]
-      if (own !== undefined && own !== null && own !== '') return own
-      const c = this.cascadeReqs[k]
-      if (c !== undefined && c !== null && c !== '') return c
+      if (!this.isBlankValue(this.ownReqs[k])) return this.ownReqs[k]
+      if (!this.isBlankValue(this.cascadeReqs[k])) return this.cascadeReqs[k]
       const src = this.requirementSources && this.requirementSources[k]
-      if (src && src.value !== undefined && src.value !== null && src.value !== '') return src.value
+      if (src && !this.isBlankValue(src.value)) return src.value
       return null
     },
 
     // Опции селекта + текущее значение, если его нет в каталоге (иначе
     // подставленное значение молча покажется «не указано»).
     fieldOptions(field) {
-      const opts = field.options || []
+      const opts = (field.options || []).map(o => ({ ...o, _key: `opt-${o.id}` }))
       const current = this.effectiveValue(field)
-      if (current === null || current === undefined || current === '') return opts
+      if (this.isBlankValue(current)) return opts
       if (opts.some(o => String(o.id) === String(current))) return opts
-      return [...opts, { id: current, name: `— ${current} —` }]
+      // exd_id приходит из глобального требования списком совместимых id
+      // (ExdFilter) — показываем его как один вариант с описанием выбора.
+      if (Array.isArray(current)) {
+        const desc = this.globalReqs?.exd_selection?.description
+          || this.exdDescription
+          || `совместимые (${current.length})`
+        return [...opts, { _key: 'current-array', id: current, name: desc }]
+      }
+      return [...opts, { _key: 'current', id: current, name: `— ${current} —` }]
     },
 
     onFieldChange(field, event) {
+      const k = field.param_name
       const raw = event.target.value
       let value
-      if (field.options && field.options.length) {
-        const opt = field.options.find(o => String(o.id) === String(raw))
-        value = opt ? opt.id : (raw === '' || raw == null ? null : raw)
+      if (this.isBlankRaw(raw)) {
+        value = null
+      } else if (field.options && field.options.length) {
+        const opts = this.fieldOptions(field)
+        const opt = opts.find(o => String(o.id) === String(raw))
+        if (opt && (opt._key === 'current' || opt._key === 'current-array')) {
+          // Синтетическая опция «текущее (авто) значение»: выбор = сброс
+          // собственного переопределения, а не запись массива/строки в own
+          // (для exd_id это был массив [2,4,16,67,78], перекрывавший global).
+          value = null
+        } else {
+          value = opt ? opt.id : raw
+        }
       } else if (this.isNumeric(field)) {
         value = raw === '' || raw == null ? null : Number(raw)
       } else {
         value = raw
       }
-      if (value === null || value === '') {
-        this.ownReqs[field.param_name] = null
+      // Если выбрано то же значение, что уже пришло из каскада/глобальных
+      // требований, не создаём own-переопределение — источник остаётся авто.
+      const src = this.requirementSources && this.requirementSources[k]
+      const autoValue = !this.isBlankValue(this.cascadeReqs[k])
+        ? this.cascadeReqs[k]
+        : (src && !this.isBlankValue(src.value) ? src.value : null)
+      const sameAsAuto = !this.isBlankValue(value) && !this.isBlankValue(autoValue)
+        && String(value) === String(autoValue)
+      if (this.isBlankValue(value) || sameAsAuto) {
+        this.ownReqs[k] = null
       } else {
-        this.ownReqs[field.param_name] = value
+        this.ownReqs[k] = value
       }
       this.saveOwnReqs()
     },
@@ -996,9 +1043,10 @@ export default {
 
     async saveOwnReqs() {
       if (!this.selectedComponentId || this.isFixed) return
+      this.globalSyncSeq++
       const clean = {}
       for (const [k, v] of Object.entries(this.ownReqs)) {
-        if (v !== null && v !== '' && v !== undefined) clean[k] = v
+        if (!this.isBlankValue(v)) clean[k] = v
       }
       try {
         const { data } = await api.patch(
@@ -1016,6 +1064,7 @@ export default {
       try {
         const { data } = await api.post(`/configurator/components/${this.selectedComponentId}/filter/`)
         this.filterResults = data
+        this.globalSyncSeq++
         this._syncCompatExpanded()
       } catch (e) {
         this.error = e.response?.data?.error || e.displayMessage || 'Ошибка'

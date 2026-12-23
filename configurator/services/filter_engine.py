@@ -42,6 +42,22 @@ def get_filter_definitions_for_model(model_class) -> list:
     return list(get_filter_definitions_for_ct(ct_id) or [])
 
 
+_EMPTY_PARAM_STRINGS = {'', '— Не указано —', 'Не указано', 'None', 'null'}
+
+
+def _is_empty_filter_param(value: Any) -> bool:
+    """Пустое/служебное значение параметра подбора (UI-заглушка, null, '')."""
+    if value is None:
+        return True
+    if isinstance(value, str):
+        return value.strip() in _EMPTY_PARAM_STRINGS
+    if isinstance(value, (list, tuple)):
+        return len(value) == 0 or all(_is_empty_filter_param(v) for v in value)
+    if isinstance(value, dict):
+        return len(value) == 0
+    return False
+
+
 def _build_filter_params(component: ComponentRequirement) -> dict:
     """Собирает params для apply_filters_and_split из требований компонента.
 
@@ -93,17 +109,45 @@ def _build_filter_params(component: ComponentRequirement) -> dict:
         params['exd_id_exact'] = exd_exact
 
     # 3. Собственные требования — высший приоритет.
-    params.update(own)
+    # Пустые UI-заглушки («— Не указано —») не должны перекрывать cascade/global
+    # и не должны попадать в ORM-фильтр (ValueError: Field 'id' expected a number).
+    clean_own = {k: v for k, v in own.items() if not _is_empty_filter_param(v)}
+    params.update(clean_own)
+    params = {k: v for k, v in params.items() if not _is_empty_filter_param(v)}
     return params
 
 
 def _serialize_catalog_candidate(obj) -> dict:
-    """Минимальная сериализация кандидата для configurator-фронта."""
-    return {
+    """Сериализация кандидата для карточки (как в «Инженерном подборе»).
+
+    Возвращает базовые поля + данные для EngineerProductCard/PaModelInfoBlock:
+    list_title, list_params, images, sku_id и т.д.
+    """
+    result = {
         'id': obj.id,
         'name': getattr(obj, 'name', '') or str(obj),
         'code': getattr(obj, 'code', '') or '',
     }
+    data = {}
+    try:
+        if hasattr(obj, 'to_values_dict'):
+            data = _json_safe(obj.to_values_dict())
+        elif hasattr(obj, 'to_dict'):
+            data = _json_safe(obj.to_dict())
+    except Exception as exc:
+        logger.warning("_serialize_catalog_candidate: serialize failed: %s", exc)
+    if isinstance(data, dict):
+        for key in ('code', 'name', 'title', 'list_title', 'list_params', 'images', 'image_alt'):
+            if data.get(key) is not None:
+                result[key] = data[key]
+        sku = data.get('sku')
+        if isinstance(sku, dict) and sku.get('id'):
+            result['sku_id'] = sku['id']
+    if 'sku_id' not in result:
+        sku_id = getattr(obj, 'sku_id', None)
+        if sku_id:
+            result['sku_id'] = sku_id
+    return result
 
 
 def filter_by_requirements(
