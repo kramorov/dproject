@@ -529,7 +529,7 @@ exact=0, а для отчёта «что заказано по параметр�
 (у fixed каскад не пересчитывается, чтобы не сбросить снимок).
 
 Следствие: `recompute_all_derivations` при изменении `cascade_params` сбрасывает
-выбор потомка (`selected_sku`/`filter_results`) — после PATCH глобалов дочерние
+выбор потомка (`selected_sku`/`selected_product_specs`) — после PATCH глобалов дочерние
 компоненты подбираются заново (как по кнопке «Обновить автоподстановку»).
 
 ### Замеченное, не исправлено (на решение пользователя)
@@ -572,8 +572,9 @@ exact=0, а для отчёта «что заказано по параметр�
   дёргать правила на каждый узел.
 - **`configurator/api/serializers.py`**: `ComponentRequirementSerializer` отдаёт
   `requirement_sources` (read-only, передаётся в детей через `context`).
-- **`configurator/services/filter_engine.py`**: в `filter_results` добавлен
-  `param_sources` — provenance только применённых в подборе параметров.
+- **`configurator/services/filter_engine.py`**: в результат `filter_by_requirements` добавлен
+  `param_sources` — provenance только применённых в подборе параметров
+  (кандидаты теперь не хранятся в БД — живут в памяти фронта).
 - **`frontend/src/pages/ComplexSelectionPage.vue`**: бейдж у поля вместо
   безусловного «авто»: «авто» (derivation), «глоб.» (global); у `own` бейджа
   нет. Тултип: «Проброшено из продукта: directional-valve.pneumatic_connection_thread_id

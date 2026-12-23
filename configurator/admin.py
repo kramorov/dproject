@@ -61,7 +61,6 @@ class ComponentRequirementAdmin(admin.ModelAdmin):
         }),
         ("Результат подбора", {
             "fields": (
-                "filter_results",
                 "selected_sku", "selected_product_specs",
             ),
         }),

@@ -139,11 +139,11 @@ AssemblyRequirements (сборка)
                ├── composition_group_node ─► CompositionGroup (null у производных аксессуаров)
                ├── included: bool
                ├── own_requirements / effective_requirements / cascade_params
-               ├── filter_results (кандидаты)
                ├── selected_sku ─► SKU   (базовый тип; composite = null)
                ├── selected_product_specs (снапшот характеристик)
                ├── accessory_meta (kind=slot|port|cable_gland, role, purpose, thread_*)
-               └── status: pending | requirements_filled | filtered | selected | skipped
+               └── status: pending | requirements_filled | selected | skipped
+               # filter_results удалён (миграция 0009): кандидаты — в памяти фронта
 ```
 
 `ClientRequestItem.id` — `UUIDField`; `AssemblyRequirements.requirement_version` — FK на него.

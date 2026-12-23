@@ -196,7 +196,7 @@ exd_options = models.ManyToManyField('params.ExdOption', blank=True,
 | `FilterSidebar.vue`, `EngineerFilterBar.vue` | `frontend/src/shared/components/...` | Приём `exd_id` + `exd_id_exact` и отправка в каталог. **Мастер (`WizardSelection`) — НЕ шлёт** `exd_id_exact` (split'а у мастера нет; параметр был убран как инертный) |
 | `filter_handlers._apply_filters` (AI) | `ai_assistant/services/filter_handlers.py` | exd_compatible → прямое `Q(field=value)`; LSB-ветка — `apply_parameter_rules` → иерархия через M2M `exd__in` |
 | PA-селектор | `pneumatic_actuators/actuator_selector_handler.py::_match_exd_for_model_lines` | Hard-фильтр серий «∃ совместимый вид» по M2M строк `PneumaticExdOption` (один запрос на вызов); аннотирует `exd_option_id`/`exd_encoding`/`exd_short`/`exd_variety_ids`; `filter_engine._filter_pa_selector` несёт их в кандидатах |
-| `_serialize_candidate` / `_json_safe` | `configurator/services/filter_engine.py` | Сериализация кандидатов (lazy-переводы → str; чинит сохранение `filter_results` в JSONField) |
+| `_serialize_candidate` / `_json_safe` | `configurator/services/filter_engine.py` | Сериализация кандидатов (lazy-переводы → str; ранее чинило сохранение `filter_results` в JSONField, теперь кандидаты в БД не сохраняются) |
 | `actuator_selector_helper.py` | `pneumatic_actuators/` | **Закомментирован целиком** — вероятно мёртвый код (никем не импортируется, несовместим с моделями); пояснение в шапке файла |
 
 ### 4.8. Прочее

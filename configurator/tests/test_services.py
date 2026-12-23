@@ -272,12 +272,15 @@ class FilterEngineTest(unittest.TestCase):
         result = filter_by_requirements(self.cr)
         self.assertEqual(result['total'], 0)
 
-    def test_filter_stores_results(self):
+    def test_filter_does_not_store_results(self):
+        # Новый дизайн: кандидаты не хранятся в БД, только возвращаются
+        # вызывающему (живут в памяти фронта до выбора).
         resolve_effective_requirements(self.cr)
-        filter_by_requirements(self.cr)
+        result = filter_by_requirements(self.cr)
         self.cr.refresh_from_db()
-        self.assertIsNotNone(self.cr.filter_results)
-        self.assertEqual(self.cr.status, 'filtered')
+        self.assertEqual(self.cr.status, 'pending')
+        self.assertIn('candidates', result)
+        self.assertFalse(hasattr(self.cr, 'filter_results'))
 
     def test_select_product(self):
         resolve_effective_requirements(self.cr)

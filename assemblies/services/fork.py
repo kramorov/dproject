@@ -81,7 +81,6 @@ def _clone_components(source: AssemblyRequirements, clone: AssemblyRequirements)
             own_requirements=copy.deepcopy(cr.own_requirements or {}),
             effective_requirements=copy.deepcopy(cr.effective_requirements or {}),
             cascade_params=copy.deepcopy(cr.cascade_params),
-            filter_results=copy.deepcopy(cr.filter_results),
             selected_sku=cr.selected_sku,
             selected_product_specs=copy.deepcopy(cr.selected_product_specs),
             accessory_meta=copy.deepcopy(cr.accessory_meta),

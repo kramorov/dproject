@@ -6,8 +6,9 @@ FilterEngine: требования → ParameterRule → Django Q → канди
 Использует существующий API из parameter_filter.py (_build_q_from_binding).
 
 Вызывается при подборе:
-    filter_by_requirements(component)
-    → component.filter_results = [candidates]
+    filter_by_requirements(component) → dict с candidates
+    (в БД результаты не сохраняются: кандидаты живут в памяти фронта,
+     в БД остаётся только выбранный продукт).
 """
 from __future__ import annotations
 
@@ -215,7 +216,9 @@ def filter_by_requirements(
     except Exception as exc:
         logger.warning("filter_by_requirements: provenance skipped: %s", exc)
         param_sources = {}
-    component.filter_results = {
+    # Результаты подбора НЕ храним в БД: кандидаты живут в памяти фронта
+    # до выбора; в БД остаётся только выбранный продукт (selected_sku/specs).
+    return {
         'candidates': candidates,
         'compatible_candidates': compatible,
         'total': result.get('total', len(candidates)),
@@ -228,15 +231,14 @@ def filter_by_requirements(
         'filters_applied': result.get('filters_applied', {}),
         'param_sources': param_sources,
     }
-    component.status = 'filtered'
-    component.save(update_fields=['filter_results', 'status'])
-
-    return component.filter_results
 
 
 def select_product(
     component: ComponentRequirement,
     product_id: int,
+    *,
+    model_line_id: int | None = None,
+    actuator_variety: str | None = None,
 ) -> dict:
     """
     Выбирает продукт из кандидатов и сохраняет выбор.
@@ -247,25 +249,75 @@ def select_product(
     Args:
         component: ComponentRequirement.
         product_id: ID выбранного продукта.
+        model_line_id: для PA — серия выбранной карточки (уточняет MLI).
+        actuator_variety: для PA — код вида привода (DA/SR) выбранной карточки.
 
     Returns:
         selected_product_specs или пустой dict.
     """
-    # ── PA: ищем кандидата в filter_results по body_id ──
+    # ── PA: product_id = body_id (корпус привода); кандидаты не храним в БД ──
     if component.equipment_type and component.equipment_type.code == 'pneumatic-actuator':
-        candidates = (component.filter_results or {}).get('candidates', [])
-        match = next((c for c in candidates if c.get('pa_body_id') == product_id), None)
-        if not match:
+        from pneumatic_actuators.models import PneumaticActuatorModelLineItem
+        qs = (
+            PneumaticActuatorModelLineItem.objects
+            .filter(body_id=product_id, is_active=True)
+            .select_related('body', 'model_line', 'pneumatic_actuator_variety')
+        )
+        # У одного корпуса может быть несколько активных MLI (DA/SR, разные
+        # серии), поэтому без подсказки от карточки выбор недетерминирован
+        # (.first() вернёт произвольную запись). Сначала пробуем уточнить
+        # по серии и виду привода из кандидата; затем — по виду из требований.
+        hints = {}
+        if model_line_id:
+            hints['model_line_id'] = model_line_id
+        if actuator_variety:
+            hints['pneumatic_actuator_variety__code'] = actuator_variety
+        mli = qs.filter(**hints).order_by('id').first() if hints else None
+        if mli is None and hints:
+            # Частичное совпадение: серия могла не совпасть, вид — да (и наоборот).
+            for key in ('model_line_id', 'pneumatic_actuator_variety__code'):
+                if key in hints:
+                    mli = qs.filter(**{key: hints[key]}).order_by('id').first()
+                    if mli is not None:
+                        break
+        if mli is None:
+            # Фолбэк для старых вызовов без подсказки: вид привода из
+            # effective/own требований компонента (если задан).
+            own = component.own_requirements or {}
+            effective = component.effective_requirements or {}
+            variety_code = (
+                own.get('actuator_variety_code')
+                or effective.get('actuator_variety_code')
+            )
+            variety_id = (
+                own.get('actuator_variety_id')
+                or effective.get('actuator_variety_id')
+            )
+            if variety_code:
+                mli = qs.filter(
+                    pneumatic_actuator_variety__code=variety_code,
+                ).order_by('id').first()
+            elif variety_id:
+                mli = qs.filter(
+                    pneumatic_actuator_variety_id=variety_id,
+                ).order_by('id').first()
+        if mli is None:
+            mli = qs.order_by('id').first()
+        if not mli or not mli.body:
             return {}
+        body = mli.body
+        variety_code = ''
+        if mli.pneumatic_actuator_variety_id:
+            variety_code = getattr(mli.pneumatic_actuator_variety, 'code', '') or ''
+        model_line_name = mli.model_line.name if mli.model_line else ''
         specs = {
-            'name': match.get('name', ''),
-            'code': match.get('code', ''),
-            'body_id': match.get('pa_body_id'),
-            'body_code': match.get('pa_body_code'),
-            'variety': match.get('variety'),
-            'score': match.get('score'),
-            'spring_margin': match.get('spring_margin'),
-            'model_line': match.get('model_line'),
+            'id': body.id,
+            'name': f"{model_line_name} {body.name or ''}".strip(),
+            'code': body.code or '',
+            'body_id': body.id,
+            'body_code': body.code or '',
+            'variety': variety_code,
+            'model_line': model_line_name,
         }
         component.selected_sku = _resolve_sku(code=specs.get('code') or specs.get('body_code'))
         component.selected_product_specs = specs
@@ -589,7 +641,7 @@ def _json_safe(value: Any) -> Any:
     """Рекурсивно приводит lazy-переводы и структуры к JSON-сериализуемому виду.
 
     JSONField не умеет сериализовать gettext-lazy (__proxy__) — при сохранении
-    filter_results в ComponentRequirement это давало TypeError.
+    спек/снапшотов в JSON это давало TypeError.
     """
     if isinstance(value, Promise):
         return str(value)
@@ -735,21 +787,28 @@ def _filter_pa_selector(component: ComponentRequirement) -> dict:
                 'spring_margin': item.get('spring_margin'),
                 'model_line': ml.get('model_line_name'),
                 'model_line_code': ml.get('model_line_code'),
+                'model_line_id': ml.get('model_line_id'),
                 'exd_option_id': ml.get('exd_option_id'),
                 'exd_encoding': ml.get('exd_encoding'),
                 'exd_short': ml.get('exd_short'),
             })
 
-    component.filter_results = {
+    # Результаты подбора не храним в БД (только в памяти фронта).
+    # Контракт ответа тот же, что у generic-ветки (пустые значения для полей,
+    # которые PA-селектор не вычисляет).
+    return {
         'candidates': candidates,
+        'compatible_candidates': [],
         'total': len(candidates),
+        'exact_count': len(candidates),
+        'compatible_count': 0,
+        'split_filter': None,
+        'split_value': None,
         'relaxed': False,
         'relaxation_detail': '',
+        'filters_applied': {},
+        'param_sources': {},
     }
-    component.status = 'filtered'
-    component.save(update_fields=['filter_results', 'status'])
-
-    return component.filter_results
 
 
 def _resolve_variety_code(variety_id) -> str:

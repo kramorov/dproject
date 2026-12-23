@@ -151,7 +151,6 @@ ComponentRequirement
 ├── parent → self-FK, path, level, order
 ├── included: bool (нужен/не нужен; False → skipped)
 ├── own/effective/cascade_params (по ETP)
-├── filter_results: JSON
 └── selected_sku → FK(SKU)   (базовый тип; composite = null)
 ```
 

@@ -40,7 +40,7 @@
                    @change="toggleComponent(node, $event)" />
             <span class="status-dot" :class="node.status"></span>
             <span class="node-label">{{ nodeLabel(node) }}</span>
-            <span v-if="node.selected_product_id" class="selected-badge">✓</span>
+            <span v-if="isSelected(node)" class="selected-badge">✓</span>
           </li>
         </ul>
         <div class="actions" style="margin-top:12px">
@@ -68,7 +68,6 @@
           <h2>
             📋 {{ nodeLabel(selectedComponent) }}
             <span class="badge" v-if="selectedComponent.status === 'selected'">выбран</span>
-            <span class="badge badge-filtered" v-if="selectedComponent.status === 'filtered'">кандидаты</span>
           </h2>
 
           <!-- Виртуальный узел -->
@@ -121,7 +120,7 @@
               <div v-if="filterResults.candidates && filterResults.candidates.length" class="candidates">
                 <div v-for="c in filterResults.candidates" :key="c.id"
                      class="candidate-card"
-                     :class="{ selected: selectedComponent.selected_product_id === c.id }">
+                     :class="{ selected: isCandidateSelected(c) }">
                   <div>
                     <strong>{{ c.name || c.code }}</strong>
                     <code>{{ c.code }}</code>
@@ -130,9 +129,9 @@
                       <span v-if="c.spring_margin != null">| 📊 Запас: {{ Number(c.spring_margin).toFixed(0) }} Нм</span>
                     </div>
                   </div>
-                  <button class="btn-select" @click="selectProduct(c.id)"
+                  <button class="btn-select" @click="selectProduct(c.id, c)"
                           :disabled="selecting === c.id">
-                    {{ selectedComponent.selected_product_id === c.id ? '✓ Выбран' : 'Выбрать' }}
+                    {{ isCandidateSelected(c) ? '✓ Выбран' : 'Выбрать' }}
                   </button>
                 </div>
               </div>
@@ -204,6 +203,26 @@ export default {
       if (node.equipment_type_name) return node.equipment_type_name
       if (node.label) return node.label
       return 'Группа'
+    },
+
+    // В модели/сериализаторе нет selected_product_id — выбранный продукт
+    // хранится в selected_product_specs (id для обычных, body_id для PA).
+    selectedProductId(node) {
+      const specs = (node && node.selected_product_specs) || null
+      if (!specs) return null
+      return specs.id ?? specs.body_id ?? null
+    },
+    isSelected(node) {
+      return this.selectedProductId(node) != null
+    },
+    isCandidateSelected(c) {
+      const node = this.selectedComponent
+      const sid = node ? this.selectedProductId(node) : null
+      if (sid == null || sid !== c.id) return false
+      const specs = node.selected_product_specs || {}
+      if (c.variety && specs.variety && c.variety !== specs.variety) return false
+      if (c.model_line && specs.model_line && c.model_line !== specs.model_line) return false
+      return true
     },
 
     isNodeDisabled(node) {
@@ -292,7 +311,8 @@ export default {
     selectComponent(node) {
       this.selectedComponentId = node.id
       this.ownReqs = { ...(node.own_requirements || {}) }
-      this.filterResults = node.filter_results || null
+      // Кандидаты не хранятся в БД — только в памяти (по кнопке «Подобрать»).
+      this.filterResults = null
       this.filterSchema = null
       if (node.equipment_type && node.status !== 'skipped' && !this.needsParentFirst(node)) {
         this._loadFilterSchema(node.equipment_type)
@@ -346,16 +366,18 @@ export default {
       } finally { this.filtering = false }
     },
 
-    async selectProduct(productId) {
+    async selectProduct(productId, candidate = null) {
       if (!this.selectedComponentId) return
       this.selecting = productId; this.error = ''
       try {
-        const { data } = await api.post(`/configurator/components/${this.selectedComponentId}/select/`, {
-          product_id: productId,
-        })
+        const payload = { product_id: productId }
+        if (candidate) {
+          if (candidate.model_line_id) payload.model_line_id = candidate.model_line_id
+          if (candidate.variety) payload.actuator_variety = candidate.variety
+        }
+        const { data } = await api.post(`/configurator/components/${this.selectedComponentId}/select/`, payload)
         this._updateNode(this.assembly.components, {
           id: this.selectedComponentId,
-          selected_product_id: productId,
           selected_product_specs: data.selected_product,
           status: 'selected',
         })
@@ -419,13 +441,11 @@ h3 { margin: 0 0 8px; font-size: 1rem; }
 }
 .status-dot.pending { background: #ccc; }
 .status-dot.requirements_filled { background: #f0ad4e; }
-.status-dot.filtered { background: #5bc0de; }
 .status-dot.selected { background: #5cb85c; }
 .status-dot.skipped { background: #e0e0e0; }
 
 .selected-badge { color: #5cb85c; font-weight: bold; margin-left: auto; }
 .badge { font-size: 0.7rem; padding: 1px 6px; border-radius: 8px; background: #5cb85c; color: #fff; }
-.badge-filtered { background: #5bc0de; }
 
 .section { background: #fafafa; border: 1px solid #e0e0e0; border-radius: 8px; padding: 12px; margin-bottom: 12px; }
 .global-grid { display: grid; grid-template-columns: 1fr 1fr auto; gap: 16px; align-items: start; }

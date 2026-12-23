@@ -171,7 +171,6 @@
           <h2>
             📋 {{ nodeLabel(selectedComponent) }}
             <span class="badge" v-if="selectedComponent.status === 'selected'">выбран</span>
-            <span class="badge badge-filtered" v-if="selectedComponent.status === 'filtered'">кандидаты</span>
             <span class="badge badge-required" v-if="isRequired(selectedComponent)">обязательный</span>
             <span class="badge badge-optional" v-else-if="selectedComponent.group_type === 'optional'">опциональный</span>
           </h2>
@@ -233,8 +232,9 @@
                   <EngineerProductCard
                     v-for="c in exactCandidates" :key="c.id"
                     :item="c"
-                    :price="c.price || null"
                     :selected="isCandidateSelected(c)"
+                    selectable
+                    :busy="selecting === c.id || isFixed"
                     @select="pickCandidate(c)"
                   />
                 </div>
@@ -251,8 +251,9 @@
                   <EngineerProductCard
                     v-for="c in compatibleCandidates" :key="c.id"
                     :item="c"
-                    :price="c.price || null"
                     :selected="isCandidateSelected(c)"
+                    selectable
+                    :busy="selecting === c.id || isFixed"
                     @select="pickCandidate(c)"
                   />
                 </div>
@@ -722,13 +723,20 @@ export default {
     },
 
     isCandidateSelected(c) {
-      const sid = this.selectedComponent ? this.selectedProductId(this.selectedComponent) : null
-      return sid != null && sid === c.id
+      const node = this.selectedComponent
+      const sid = node ? this.selectedProductId(node) : null
+      if (sid == null || sid !== c.id) return false
+      // У PA один body может дать несколько карточек (DA/SR, разные серии):
+      // сравниваем ещё и вид привода/серию, иначе подсветятся все сразу.
+      const specs = node.selected_product_specs || {}
+      if (c.variety && specs.variety && c.variety !== specs.variety) return false
+      if (c.model_line && specs.model_line && c.model_line !== specs.model_line) return false
+      return true
     },
 
     pickCandidate(c) {
       if (this.isFixed || this.selecting === c.id) return
-      this.selectProduct(c.id)
+      this.selectProduct(c.id, c)
     },
 
     isNodeDisabled(node) {
@@ -843,7 +851,8 @@ export default {
       this.ownReqs = { ...(node.own_requirements || {}) }
       this.cascadeReqs = { ...(node.cascade_params || {}) }
       this.requirementSources = { ...(node.requirement_sources || {}) }
-      this.filterResults = node.filter_results || null
+      // filterResults — только в памяти фронта (не хранится в БД); синхронизация
+      // не должна его сбрасывать/подменять после выбора или смены глобальных.
     },
 
     // ── Компонент ──
@@ -852,7 +861,9 @@ export default {
       this.ownReqs = { ...(node.own_requirements || {}) }
       this.cascadeReqs = { ...(node.cascade_params || {}) }
       this.requirementSources = { ...(node.requirement_sources || {}) }
-      this.filterResults = node.filter_results || null
+      // Списки кандидатов в БД не храним: при переключении компонента
+      // очищаем локальные результаты (они заполняются по кнопке «Подобрать»).
+      this.filterResults = null
       this._syncCompatExpanded()
       this.filterSchema = null
       if (node.equipment_type && node.status !== 'skipped' && !this.isSlot(node)) {
@@ -1102,13 +1113,17 @@ export default {
       this.compatExpanded = !(this.filterResults && this.filterResults.candidates && this.filterResults.candidates.length)
     },
 
-    async selectProduct(productId) {
+    async selectProduct(productId, candidate = null) {
       if (!this.selectedComponentId || this.isFixed) return
       this.selecting = productId; this.error = ''
       try {
-        const { data } = await api.post(`/configurator/components/${this.selectedComponentId}/select/`, {
-          product_id: productId,
-        })
+        const payload = { product_id: productId }
+        // PA: подсказка, какую именно карточку (body+variant/серия) выбрали.
+        if (candidate) {
+          if (candidate.model_line_id) payload.model_line_id = candidate.model_line_id
+          if (candidate.variety) payload.actuator_variety = candidate.variety
+        }
+        const { data } = await api.post(`/configurator/components/${this.selectedComponentId}/select/`, payload)
         this._updateNode(this.assembly.components, {
           id: this.selectedComponentId,
           selected_product_specs: data.selected_product,
@@ -1134,7 +1149,7 @@ export default {
 </script>
 
 <style scoped>
-.complex-select { max-width: 1200px; margin: 0 auto; padding: 16px; font-family: system-ui, sans-serif; }
+.complex-select { max-width: 1514px; margin: 0 auto; padding: 16px; font-family: system-ui, sans-serif; }
 h1 { font-size: 1.4rem; margin-bottom: 16px; }
 h2 { font-size: 1.1rem; color: #555; margin: 12px 0 8px; display: flex; align-items: center; gap: 8px; }
 h3 { margin: 0 0 8px; font-size: 1rem; }
@@ -1196,13 +1211,11 @@ h3 { margin: 0 0 8px; font-size: 1rem; }
 }
 .status-dot.pending { background: #ccc; }
 .status-dot.requirements_filled { background: #f0ad4e; }
-.status-dot.filtered { background: #5bc0de; }
 .status-dot.selected { background: #5cb85c; }
 .status-dot.skipped { background: #e0e0e0; }
 
 .selected-badge { color: #5cb85c; font-weight: bold; margin-left: auto; }
 .badge { font-size: 0.7rem; padding: 1px 6px; border-radius: 8px; background: #5cb85c; color: #fff; }
-.badge-filtered { background: #5bc0de; }
 .badge-optional { background: #f0ad4e; }
 .badge-required { background: #e53935; }
 

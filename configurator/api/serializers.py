@@ -44,7 +44,6 @@ class ComponentRequirementSerializer(serializers.ModelSerializer):
             'effective_requirements',
             'cascade_params',
             'requirement_sources',
-            'filter_results',
             'selected_sku',
             'selected_product_specs',
             'accessory_meta',
@@ -55,8 +54,7 @@ class ComponentRequirementSerializer(serializers.ModelSerializer):
         read_only_fields = [
             'id', 'effective_requirements', 'cascade_params',
             'requirement_sources',
-            'filter_results', 'selected_sku',
-            'selected_product_specs', 'accessory_meta',
+            'selected_sku', 'selected_product_specs', 'accessory_meta',
             'path', 'level',
         ]
 

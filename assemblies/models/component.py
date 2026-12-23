@@ -79,7 +79,8 @@ class ComponentRequirement(models.Model):
     cascade_params = models.JSONField(null=True, blank=True)
 
     # ── Результат подбора ──
-    filter_results = models.JSONField(null=True, blank=True)
+    # filter_results в БД не хранится: кандидаты живут в памяти фронта
+    # (заполняются по кнопке «Подобрать»). В БД — только выбор.
     group_type = models.CharField(
         max_length=16,
         null=True,

@@ -363,14 +363,13 @@ def recompute_all_derivations(assembly) -> dict:
         c.cascade_params = new_params
         c.selected_sku = None
         c.selected_product_specs = None
-        c.filter_results = None
         if c.included:
             c.status = 'requirements_filled' if c.own_requirements else 'pending'
         else:
             c.status = 'skipped'
         c.save(update_fields=[
             'cascade_params', 'selected_sku', 'selected_product_specs',
-            'filter_results', 'status',
+            'status',
         ])
         changed += 1
         resolve_effective_requirements(c)
@@ -403,11 +402,10 @@ def _apply_child_cascade(child: ComponentRequirement, params: dict) -> None:
     if changed:
         child.selected_sku = None
         child.selected_product_specs = None
-        child.filter_results = None
         child.status = 'pending' if child.included else 'skipped'
         child.save(update_fields=[
             'cascade_params', 'selected_sku', 'selected_product_specs',
-            'filter_results', 'status',
+            'status',
         ])
     else:
         child.save(update_fields=['cascade_params'])

@@ -483,7 +483,21 @@ class ComponentSelectView(APIView):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
-        specs = select_product(cr, int(product_id))
+        # Подсказки для PA: у одного body несколько активных MLI (DA/SR, серии),
+        # без них select_product() недетерминирован. Необязательны.
+        model_line_id = request.data.get('model_line_id')
+        actuator_variety = request.data.get('actuator_variety')
+        try:
+            model_line_id = int(model_line_id) if model_line_id not in (None, '') else None
+        except (TypeError, ValueError):
+            model_line_id = None
+        actuator_variety = str(actuator_variety) if actuator_variety not in (None, '') else None
+
+        specs = select_product(
+            cr, int(product_id),
+            model_line_id=model_line_id,
+            actuator_variety=actuator_variety,
+        )
         if not specs:
             return Response(
                 {'error': f'Product id={product_id} not found'},
