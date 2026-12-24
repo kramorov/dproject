@@ -1,10 +1,47 @@
-# Handoff — 2026-12-23 (актуальный срез)
+# Handoff — 2026-12-24 (актуальный срез)
 
 Канон данных — `db.sqlite3`. Документы: `AGENTS.md` (постоянные правила),
 `derivation-rules.md`, `SESSION.md` (с 2026-12-03; ноябрьские сессии —
 `SESSION_ARCHIVE.md`). Хэндофф обновляется по запросу «подготовь хэндофф».
 
-## Последняя сессия — 2026-12-23
+## Последняя сессия — 2026-12-24
+
+### Переопределение требований + «Из параметров {артикул}» + карточка анализа
+
+- `frontend/src/pages/ComplexSelectionPage.vue`: числовые фильтры (`isNumeric`:
+  `temp_min/temp_max/work_temp_*`, `gte/lte/min/max`) рендерятся `<input type="number">`
+  раньше ветки `<select>` — можно ввести любое значение поверх глобального;
+  `onFieldChange` для числовых пишет `Number(raw)` в `own_requirements`.
+- Бейдж карточки анализа: `complianceStatusLabel(comp)` через `t()`
+  (`selected` → «Выбран {code}», `pending` → «Не выбрано»,
+  `requirements_filled` → «Требования заданы», `skipped` → «Пропущено»).
+  Ключи `compliance.status.*` добавлены в ru/en/cn.
+- `ComplexSelectionPage.vue::onFieldChange`: возврат к авто-значению
+  (глобальное/каскад) сбрасывает own — при уже заданном own берётся
+  значение по `field.global_key` (раньше own=-50 оставался own).
+- `configurator/services/provenance.py`: в descriptor derivation добавлен
+  `parent_code` (`_parent_product_code(parent)` — `selected_sku.code` или
+  `selected_product_specs.code`).
+- `configurator/services/compliance.py`: `_source_label(source, detail)` —
+  для `derivation` с `parent_code` → «Из параметров {артикул}»; fallback
+  `SOURCE_LABELS['derivation']` = «Из параметров родителя».
+- `configurator/api/views.py::ComponentRequirementsView.patch`: сброс
+  `own_requirements` возвращает `status='pending'` (если был `requirements_filled`).
+- Тесты: `SourceLabelTest` (3) в `test_compliance.py`, подключён в `runtests.py`.
+- Проверено: `python manage.py check` — OK; `SourceLabelTest` — 3 OK;
+  полный `configurator/tests/runtests.py` до включения нового класса — 65 OK
+  (skipped=1), после включения класса отдельным прогоном — 3 OK;
+  `cd frontend && npm run build` — собрано; браузерный смоук 549:
+  числовые поля `<input type=number>`, override `-35`/`-45` сохранён в own,
+  в таблице «Из параметров SV-A-P521-FG12P2-T53-C3H-24VDC-Exia»,
+  бейджи «Выбран …» / «Не выбрано». Тестовые компоненты 5280/5281/5283
+  возвращены в `pending`/`own={}`.
+- Не менялось: `ClimateFilter.vue` — блокировка ручных температур в глобальных
+  требований при выбранных зоне+размещении признана правильной (решение пользователя
+  2026-12-24): вниз пробрасываются только числовые значения (явно или из климата),
+  а в фильтрах компонентов температура — числовой ввод.
+
+## Предыдущая сессия — 2026-12-23
 
 ### Сборки: удаление, вкладки, «Анализ соответствия», «Расчет цены», «Формирование КП»
 

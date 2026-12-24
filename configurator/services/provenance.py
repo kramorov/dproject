@@ -186,7 +186,25 @@ def _derivation_descriptors(component, global_reqs: dict, cg_id, cache=None):
             )
         except Exception:
             continue
-        descriptors.update(sources)
+        parent_code = _parent_product_code(parent)
+        for key, src in sources.items():
+            desc = dict(src)
+            desc['parent_code'] = parent_code
+            descriptors[key] = desc
     if cache is not None:
         cache[cache_key] = descriptors
     return descriptors
+
+
+def _parent_product_code(parent) -> str:
+    """Артикул/код выбранного продукта родителя для подписи источника."""
+    sku = getattr(parent, 'selected_sku', None)
+    code = getattr(sku, 'code', None) if sku is not None else None
+    if code:
+        return str(code)
+    specs = parent.selected_product_specs or {}
+    for field in ('code', 'sku_code'):
+        value = specs.get(field)
+        if value:
+            return str(value)
+    return ''

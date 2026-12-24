@@ -652,4 +652,9 @@ export default {
   'paCard.addToCart': '加入购物车',
   'paCard.viewSpec': '查看规格书',
   'paCard.spec': '规格书',
+
+  'compliance.status.selected': '已选 {code}',
+  'compliance.status.pending': '未选择',
+  'compliance.status.requirements_filled': '已设置要求',
+  'compliance.status.skipped': '已跳过',
 }

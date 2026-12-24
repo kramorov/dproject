@@ -23,6 +23,7 @@ from core.models import EquipmentType
 from configurator.services.compliance import (
     _eval_numeric,
     _eval_material,
+    _source_label,
     build_assembly_compliance,
     build_component_compliance,
 )
@@ -162,10 +163,26 @@ class PriceServiceTest(_ComplianceBase):
         self.assertEqual(data['total'], 0.0)
 
 
+class SourceLabelTest(unittest.TestCase):
+    def test_derivation_uses_parent_code(self):
+        self.assertEqual(
+            _source_label('derivation', {'parent_code': 'SV-A-P521-FG12P2-T53-C3H-24VDC-Exia'}),
+            'Из параметров SV-A-P521-FG12P2-T53-C3H-24VDC-Exia',
+        )
+
+    def test_derivation_without_code_falls_back(self):
+        self.assertEqual(_source_label('derivation', {}), 'Из параметров родителя')
+
+    def test_other_sources_unchanged(self):
+        self.assertEqual(_source_label('own', {}), 'Фильтр компонента')
+        self.assertEqual(_source_label('global', {}), 'Глобальные требования')
+
+
 def load_tests(loader, tests, pattern):
     suite = unittest.TestSuite()
     for tc in (
         NumericDirectionTest, MaterialRankTest, ComplianceBranchTest, PriceServiceTest,
+        SourceLabelTest,
     ):
         suite.addTests(loader.loadTestsFromTestCase(tc))
     return suite

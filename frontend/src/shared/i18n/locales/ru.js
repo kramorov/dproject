@@ -649,4 +649,9 @@ export default {
   'paCard.addToCart': 'Добавить в корзину',
   'paCard.viewSpec': 'Просмотр спецификации',
   'paCard.spec': 'Спецификация',
+
+  'compliance.status.selected': 'Выбран {code}',
+  'compliance.status.pending': 'Не выбрано',
+  'compliance.status.requirements_filled': 'Требования заданы',
+  'compliance.status.skipped': 'Пропущено',
 }

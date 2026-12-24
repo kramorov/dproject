@@ -60,7 +60,7 @@ ASSESSMENT_LABELS = {
 SOURCE_LABELS = {
     'own': 'Фильтр компонента',
     'global': 'Глобальные требования',
-    'derivation': 'Автоподстановка',
+    'derivation': 'Из параметров родителя',
     'unknown': 'Источник не определён',
 }
 
@@ -185,7 +185,7 @@ def _generic_rows(cr, obj, cache, options_cache) -> list[dict]:
             'param_name': param_name,
             'label': fd.label or param_name,
             'source': source,
-            'source_label': SOURCE_LABELS.get(source, source),
+            'source_label': _source_label(source, detail),
             'source_detail': _source_detail(source, detail, param_name),
             'filter_value': _display_required(fd, req_value, opt_map),
             'filter_value_raw': req_value,
@@ -253,6 +253,15 @@ def _get_pa_object(cr):
 
 
 # ── Provenance display ──
+
+def _source_label(source: str, detail: dict) -> str:
+    """Подпись источника: derivation — «Из параметров {артикул}»."""
+    if source == 'derivation':
+        code = (detail or {}).get('parent_code')
+        if code:
+            return f"Из параметров {code}"
+    return SOURCE_LABELS.get(source, source)
+
 
 def _source_detail(source: str, detail: dict, param_name: str) -> str:
     if source == 'own':
@@ -730,7 +739,7 @@ def _pa_rows(cr, obj, cache=None, options_cache=None) -> list[dict]:
             'param_name': param_name,
             'label': spec['label'],
             'source': source,
-            'source_label': SOURCE_LABELS.get(source, source),
+            'source_label': _source_label(source, detail),
             'source_detail': _source_detail(source, detail, param_name),
             'filter_value': _display_required(fd, req_value, opt_map),
             'filter_value_raw': req_value,

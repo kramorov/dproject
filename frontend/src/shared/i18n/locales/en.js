@@ -652,4 +652,9 @@ export default {
   'paCard.addToCart': 'Add to cart',
   'paCard.viewSpec': 'View specification',
   'paCard.spec': 'Specification',
+
+  'compliance.status.selected': 'Selected {code}',
+  'compliance.status.pending': 'Not selected',
+  'compliance.status.requirements_filled': 'Requirements set',
+  'compliance.status.skipped': 'Skipped',
 }

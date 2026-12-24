@@ -153,7 +153,7 @@
               <div v-for="comp in complianceComponents" :key="comp.component_id" class="compliance-card">
                 <div class="compliance-card-head">
                   <h3>{{ comp.equipment_type_name || comp.equipment_type_code }}</h3>
-                  <span class="badge" :class="comp.status">{{ comp.status }}</span>
+                  <span class="badge" :class="comp.status">{{ complianceStatusLabel(comp) }}</span>
                   <span v-if="comp.summary" class="compliance-summary">
                     ✓ {{ comp.summary.exact }} · ≈ {{ comp.summary.compatible }} · ✕ {{ comp.summary.mismatch }}
                   </span>
@@ -292,17 +292,17 @@
                     {{ field.label }}
                     <span v-if="fieldSourceBadge(field)" class="derived-badge" :title="fieldSourceTitle(field)">{{ fieldSourceBadge(field) }}</span>
                   </label>
-                  <select v-if="field.options && field.options.length"
+                  <input v-if="isNumeric(field)" type="number"
+                         :value="effectiveValue(field)"
+                         :disabled="isFixed"
+                         @change="onFieldChange(field, $event)" />
+                  <select v-else-if="field.options && field.options.length"
                           :value="effectiveValue(field)"
                           :disabled="isFixed"
                           @change="onFieldChange(field, $event)">
                     <option :value="null">— Не указано —</option>
                     <option v-for="opt in fieldOptions(field)" :key="opt._key" :value="opt.id">{{ opt.name }}</option>
                   </select>
-                  <input v-else-if="isNumeric(field)" type="number"
-                         :value="effectiveValue(field)"
-                         :disabled="isFixed"
-                         @change="onFieldChange(field, $event)" />
                   <input v-else type="text"
                          :value="effectiveValue(field)"
                          :disabled="isFixed"
@@ -410,6 +410,7 @@
 
 <script>
 import api from '@/shared/api'
+import { t } from '@/shared/i18n'
 import assembliesApi from '@/apps/assemblies/api'
 import { marked } from 'marked'
 import DOMPurify from 'dompurify'
@@ -1104,6 +1105,16 @@ export default {
       return 'Подставлено автоматически — можно изменить'
     },
 
+    complianceStatusLabel(comp) {
+      const code = comp?.selected?.code || ''
+      const status = comp?.status || 'pending'
+      if (status === 'selected') return t('compliance.status.selected', { code })
+      if (status === 'pending') return t('compliance.status.pending')
+      if (status === 'requirements_filled') return t('compliance.status.requirements_filled')
+      if (status === 'skipped') return t('compliance.status.skipped')
+      return status
+    },
+
     isNumeric(field) {
       // Числовые фильтры (kv_min/kv_max, temp_min/temp_max, gte/lte) — number-input,
       // а не select со значениями каталога.
@@ -1116,9 +1127,9 @@ export default {
     effectiveValue(field) {
       const k = field.param_name
       if (!this.isBlankValue(this.ownReqs[k])) return this.ownReqs[k]
-      if (!this.isBlankValue(this.cascadeReqs[k])) return this.cascadeReqs[k]
       const src = this.requirementSources && this.requirementSources[k]
-      if (src && !this.isBlankValue(src.value)) return src.value
+      if (src && src.source !== 'own' && !this.isBlankValue(src.value)) return src.value
+      if (!this.isBlankValue(this.cascadeReqs[k])) return this.cascadeReqs[k]
       return null
     },
 
@@ -1146,6 +1157,8 @@ export default {
       let value
       if (this.isBlankRaw(raw)) {
         value = null
+      } else if (this.isNumeric(field)) {
+        value = Number(raw)
       } else if (field.options && field.options.length) {
         const opts = this.fieldOptions(field)
         const opt = opts.find(o => String(o.id) === String(raw))
@@ -1157,17 +1170,22 @@ export default {
         } else {
           value = opt ? opt.id : raw
         }
-      } else if (this.isNumeric(field)) {
-        value = raw === '' || raw == null ? null : Number(raw)
       } else {
         value = raw
       }
       // Если выбрано то же значение, что уже пришло из каскада/глобальных
       // требований, не создаём own-переопределение — источник остаётся авто.
+      // Если own уже был задан, requirementSources[k] показывает own, поэтому
+      // для сравнения берём значение из глобальных по field.global_key.
       const src = this.requirementSources && this.requirementSources[k]
-      const autoValue = !this.isBlankValue(this.cascadeReqs[k])
-        ? this.cascadeReqs[k]
-        : (src && !this.isBlankValue(src.value) ? src.value : null)
+      let autoValue = (src && src.source !== 'own' && !this.isBlankValue(src.value)) ? src.value : null
+      if (this.isBlankValue(autoValue) && !this.isBlankValue(this.cascadeReqs[k])) {
+        autoValue = this.cascadeReqs[k]
+      }
+      if (this.isBlankValue(autoValue) && field.global_key && this.globalReqs) {
+        const gv = this.globalReqs[field.global_key]
+        if (!this.isBlankValue(gv)) autoValue = gv
+      }
       const sameAsAuto = !this.isBlankValue(value) && !this.isBlankValue(autoValue)
         && String(value) === String(autoValue)
       if (this.isBlankValue(value) || sameAsAuto) {

@@ -60,13 +60,14 @@ from configurator.tests.test_services import (
 )
 from configurator.tests.test_compliance import (
     NumericDirectionTest, MaterialRankTest, ComplianceBranchTest, PriceServiceTest,
+    SourceLabelTest,
 )
 
 if __name__ == '__main__':
     verbose = '-v' in sys.argv
     loader = unittest.TestLoader()
     suite = unittest.TestSuite()
-    for tc in [RegistryTest, ExpanderTest, ResolverTest, FilterEngineTest, CascadeTest, DerivationRuleExtendedTest, RecomputeDerivationsTest, ProvenanceTest, NumericDirectionTest, MaterialRankTest, ComplianceBranchTest, PriceServiceTest]:
+    for tc in [RegistryTest, ExpanderTest, ResolverTest, FilterEngineTest, CascadeTest, DerivationRuleExtendedTest, RecomputeDerivationsTest, ProvenanceTest, NumericDirectionTest, MaterialRankTest, ComplianceBranchTest, PriceServiceTest, SourceLabelTest]:
         suite.addTests(loader.loadTestsFromTestCase(tc))
 
     verbosity = 2 if verbose else 1

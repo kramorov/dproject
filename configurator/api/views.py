@@ -522,6 +522,11 @@ class ComponentRequirementsView(APIView):
         elif cr.own_requirements:
             cr.status = 'requirements_filled'
             cr.save(update_fields=['status'])
+        elif cr.status == 'requirements_filled':
+            # Сброс собственных требований — компонент снова без заполненных
+            # требований (выбранные/пропущенные статусы не трогаем).
+            cr.status = 'pending'
+            cr.save(update_fields=['status'])
 
         return Response(ComponentRequirementSerializer(cr).data)
 
