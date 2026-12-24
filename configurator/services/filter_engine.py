@@ -1,9 +1,7 @@
 """
 configurator/services/filter_engine.py
 
-FilterEngine: требования → ParameterRule → Django Q → кандидаты.
-
-Использует существующий API из parameter_filter.py (_build_q_from_binding).
+FilterEngine: требования → FilterDefinition → кандидаты (exact/compatible).
 
 Вызывается при подборе:
     filter_by_requirements(component) → dict с candidates
@@ -15,12 +13,10 @@ from __future__ import annotations
 import logging
 from typing import Any
 
-from django.db.models import Q, Model, QuerySet
+from django.db.models import Model
 from django.utils.functional import Promise
 
 from assemblies.models import ComponentRequirement
-from configurator.models import ParameterBinding
-from configurator.services.parameter_filter import _build_q_from_binding
 from configurator.services.registry import get_product_model_class
 
 logger = logging.getLogger(__name__)
@@ -219,6 +215,16 @@ def filter_by_requirements(
 
     candidates = result.get('data', [])
     compatible = result.get('compatible_data', [])
+
+    # Рейтинг «чем ближе к требованию, тем выше» (единая семантика matching):
+    # exact остаются сверху, среди compatible первыми идут ближайшие к требованию.
+    try:
+        from configurator.services.matching import rank_model_items
+        candidates = rank_model_items(model_class, filter_defs, params, candidates)
+        compatible = rank_model_items(model_class, filter_defs, params, compatible)
+    except Exception as exc:
+        logger.warning("filter_by_requirements: ranking skipped: %s", exc, exc_info=True)
+
     from configurator.services.provenance import build_requirement_sources
     try:
         all_sources = build_requirement_sources(component)
@@ -373,267 +379,6 @@ def _resolve_sku(obj=None, *, code=None):
     if code:
         return SKU.objects.filter(code=code).first()
     return None
-
-
-def _load_bindings(equipment_type) -> dict[str, ParameterBinding]:
-    """Загружает ParameterBinding для equipment_type, возвращает {param_name: binding}."""
-    qs = ParameterBinding.objects.filter(
-        equipment_type=equipment_type,
-        is_active=True,
-    ).select_related('rule')
-    return {b.param_name: b for b in qs}
-
-
-def _relax_soft_params(
-    soft_params: list,
-    hard_q: Q,
-    model_class: type[Model],
-) -> tuple[QuerySet, bool, str]:
-    """
-    Релаксация soft-параметров.
-
-    Стратегия: перебираем комбинации релаксаций (от 1 параметра до всех),
-    находим комбинацию с минимальным штрафом, дающую хотя бы одного кандидата.
-
-    Returns:
-        (candidates, relaxed, detail_string)
-    """
-    if not soft_params:
-        return model_class.objects.none(), False, ""
-
-    # Сортируем по приоритету (низкий = менее важно, релаксируем первым)
-    sorted_params = sorted(soft_params, key=lambda x: x[2])
-
-    # Пробуем релаксировать по одному параметру, начиная с наименее важного
-    for i, (binding, value, priority) in enumerate(sorted_params):
-        rule = binding.rule
-        if rule.relaxation_strategy == 'none':
-            continue
-
-        if rule.relaxation_strategy == 'any':
-            # Полное игнорирование параметра — не включаем его в Q
-            relaxed_q = hard_q
-            for j, (b, v, p) in enumerate(sorted_params):
-                if j == i:
-                    continue  # пропускаем этот параметр
-                q = _build_q_from_binding(b, v)
-                if q is not None:
-                    relaxed_q &= q
-
-            candidates = model_class.objects.filter(relaxed_q, is_active=True)
-            if candidates.exists():
-                detail = (
-                    f"Relaxed '{binding.param_name}': "
-                    f"ignored (strategy=any)"
-                )
-                logger.info("Relaxation found: %s → %d candidates", detail, candidates.count())
-                return candidates, True, detail
-            continue
-
-        relaxed_values = _get_relaxed_values(rule, value)
-        for relaxed_val, penalty in relaxed_values:
-            relaxed_q = hard_q
-            # Перестраиваем Q с релаксированным значением для этого параметра
-            for j, (b, v, p) in enumerate(sorted_params):
-                if j == i:
-                    q = _build_q_from_binding(b, relaxed_val)
-                else:
-                    q = _build_q_from_binding(b, v)
-                if q is not None:
-                    relaxed_q &= q
-
-            candidates = model_class.objects.filter(relaxed_q, is_active=True)
-            if candidates.exists():
-                detail = (
-                    f"Relaxed '{binding.param_name}': "
-                    f"{value} → {relaxed_val} "
-                    f"(strategy={rule.relaxation_strategy}, penalty={penalty})"
-                )
-                logger.info("Relaxation found: %s → %d candidates", detail, candidates.count())
-                return candidates, True, detail
-
-    return model_class.objects.none(), False, "No relaxation produced candidates"
-
-
-def _get_relaxed_values(rule, value) -> list[tuple[Any, int]]:
-    """
-    Генерирует список релаксированных значений с penalty.
-
-    Returns:
-        [(relaxed_value, penalty), ...] — отсортировано по penalty (возрастание).
-    """
-    strategy = rule.relaxation_strategy
-    config = rule.relaxation_config or {}
-
-    if strategy == 'step':
-        step = config.get('step', 1)
-        max_steps = config.get('max_steps', 3)
-        result = []
-        try:
-            val = float(value) if not isinstance(value, (int, float)) else value
-            for s in range(1, max_steps + 1):
-                delta = step * s
-                # Для min-параметров (temperature_min): требование -20 → +5 → -15 (менее строго)
-                # Для max-параметров (temperature_max): требование +60 → -5 → +55 (менее строго)
-                direction = rule.match_config.get('direction', 'min')
-                if direction == 'min':
-                    relaxed = val + delta  # ослабляем: -20 → -15 → -10
-                else:
-                    relaxed = val - delta  # ослабляем: +60 → +55 → +50
-                result.append((relaxed, s))
-        except (ValueError, TypeError):
-            pass
-        return sorted(result, key=lambda x: x[1])
-
-    elif strategy == 'percentage':
-        percent = config.get('percent', 5)
-        max_steps = config.get('max_steps', 3)
-        result = []
-        try:
-            val = float(value) if not isinstance(value, (int, float)) else value
-            for s in range(1, max_steps + 1):
-                delta = val * percent / 100 * s
-                direction = rule.match_config.get('direction', 'min')
-                if direction == 'min':
-                    relaxed = val + delta  # ослабляем
-                else:
-                    relaxed = val - delta  # ослабляем
-                result.append((relaxed, s))
-        except (ValueError, TypeError):
-            pass
-        return sorted(result, key=lambda x: x[1])
-
-    # 'any' обрабатывается в _relax_soft_params отдельно (полное игнорирование)
-
-    return []
-
-
-def _score_and_sort(
-    candidates: QuerySet,
-    soft_params: list,
-) -> list:
-    """
-    Вычисляет penalty для каждого кандидата и сортирует.
-
-    Штраф начисляется за каждое отклонение по soft-параметру:
-        penalty = abs(model_value - required_value) * priority
-
-    Для pneumatic-actuator: использует торк-скоринг близости к идеалу
-    (аналогично TorqueSelectorService.calculate_score_sr/da).
-    """
-    scored = []
-    for obj in candidates:
-        total_penalty = 0
-        for binding, req_value, priority in soft_params:
-            penalty = _calculate_deviation(obj, binding, req_value)
-            total_penalty += penalty * priority
-        # Торк-скоринг для пневмоприводов
-        torque_penalty = _score_torque_proximity(obj, soft_params)
-        total_penalty += torque_penalty
-        scored.append((total_penalty, obj))
-
-    scored.sort(key=lambda x: x[0])
-    ids = [obj.id for _, obj in scored]
-    preserved = {obj.id: obj for obj in candidates}
-    return [preserved[id] for id in ids if id in preserved]
-
-
-def _score_torque_proximity(obj: Model, soft_params: list) -> float:
-    """
-    Скоринг близости крутящего момента к идеалу.
-
-    Аналогичен логике TorqueSelectorService:
-      - Для каждого варианта (body) вычисляется отклонение BTO/RTO
-        от требуемого момента.
-      - Чем меньше отклонение (запас) — тем лучше (меньше penalty).
-      - Если момент привода недостаточен (torque_required >= bto) — большой штраф.
-
-    Использует поля продукта: bto, rto, eto (если доступны).
-    """
-    # Ищем параметр torque_nm в soft_params
-    torque_req = None
-    for binding, req_value, _ in soft_params:
-        if binding.param_name in ('torque_nm', 'torque_with_safety', 'bto'):
-            try:
-                torque_req = float(req_value)
-            except (ValueError, TypeError):
-                pass
-            break
-
-    if torque_req is None:
-        return 0.0
-
-    # Пытаемся получить BTO/RTO/ETO из продукта
-    bto = _safe_float_attr(obj, 'bto')
-    rto = _safe_float_attr(obj, 'rto')
-    eto = _safe_float_attr(obj, 'eto')
-
-    # Если нет torque-полей — не пневмопривод, пропускаем
-    if bto is None:
-        return 0.0
-
-    # DA-привод: penalty = bto - torque (запас), 0 если не хватает → 999
-    # SR-привод: penalty = abs(torque - center), где center = (bto + eto) / 2
-    if eto is not None and eto != bto:
-        # SR: центр между BTO и ETO
-        center = (bto + eto) / 2.0
-        spring_min = min(bto, eto)
-        if torque_req >= spring_min:
-            return 999.0  # пружина не справляется
-        return abs(torque_req - center)
-    else:
-        # DA: запас по моменту
-        if torque_req >= bto:
-            return 999.0  # недостаточный момент
-        margin = bto - torque_req
-        # Нормализуем: чем меньше запас — тем лучше, но не 0
-        return margin * 0.1  # масштабируем для совместимости с другими penalty
-
-
-def _safe_float_attr(obj, attr_name: str) -> float | None:
-    """Безопасно получает float-атрибут объекта."""
-    try:
-        val = getattr(obj, attr_name, None)
-        if val is None:
-            return None
-        return float(val)
-    except (ValueError, TypeError, AttributeError):
-        return None
-
-
-def _calculate_deviation(obj: Model, binding: ParameterBinding, req_value) -> float:
-    """Вычисляет отклонение значения модели от требования (0 = точное совпадение)."""
-    rule = binding.rule
-    param_name = binding.param_name
-
-    try:
-        model_value = _get_nested_attr(obj, param_name)
-    except AttributeError:
-        return 0.0
-
-    if model_value is None:
-        return 0.0
-    if req_value is None:
-        return 0.0
-
-    match_type = rule.match_type
-    if match_type == 'exact':
-        return 0.0 if str(model_value) == str(req_value) else 1.0
-
-    elif match_type == 'directional':
-        try:
-            mv = float(model_value)
-            rv = float(req_value)
-            direction = rule.match_config.get('direction', 'min')
-            if direction == 'min':
-                # model_value <= req_value — ОК (чем меньше модель, тем лучше для min-температуры)
-                return 0.0 if mv <= rv else mv - rv
-            else:
-                return 0.0 if mv >= rv else rv - mv
-        except (ValueError, TypeError):
-            return 0.0
-
-    return 0.0
 
 
 def _get_nested_attr(obj, path: str):

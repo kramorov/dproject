@@ -1,0 +1,195 @@
+- generic [ref=f3e3]:
+  - banner [ref=f3e4]:
+    - link "На главную" [ref=f3e6] [cursor=pointer]:
+      - /url: /
+    - navigation [ref=f3e33]:
+      - generic [ref=f3e34]:
+        - generic [ref=f3e35]: Каталоги ▾
+        - generic [ref=f3e37]: Конфигураторы ▾
+        - generic [ref=f3e39]: ЕТТ ▾
+        - generic [ref=f3e41]: AI ▾
+        - generic [ref=f3e43]: Заявки клиентов ▾
+        - generic [ref=f3e45]: О проекте ▾
+        - generic [ref=f3e47]: Администрирование ▾
+    - generic [ref=f3e8]:
+      - generic [ref=f3e9]: Глобальный поиск модели по артикулу
+      - textbox "Глобальный поиск модели по артикулу" [ref=f3e11]:
+        - /placeholder: Введите артикул…
+    - generic [ref=f3e12]:
+      - generic [ref=f3e13] [cursor=pointer]
+      - link "Избранное" [ref=f3e18] [cursor=pointer]:
+        - /url: /favorites
+    - generic [ref=f3e21]:
+      - generic [ref=f3e22]:
+        - button "RU" [ref=f3e23] [cursor=pointer]
+        - button "EN" [ref=f3e24] [cursor=pointer]
+        - button "中文" [ref=f3e25] [cursor=pointer]
+      - generic [ref=f3e49]: Тестовый Тест
+      - button "Выход" [ref=f3e50] [cursor=pointer]
+  - main [ref=f3e27]:
+    - generic [ref=f3e28]:
+      - heading "🔧 Комплексный подбор оборудования" [level=1] [ref=f3e29]
+      - generic [ref=f3e51]:
+        - complementary [ref=f3e52]:
+          - heading "Состав" [level=3] [ref=f3e53]
+          - list [ref=f3e54]:
+            - listitem [ref=f3e55] [cursor=pointer]:
+              - generic [ref=f3e56]:
+                - checkbox [checked] [disabled] [ref=f3e57]
+                - generic [ref=f3e59]: Соленоидный клапан
+                - generic [ref=f3e60]: обязателен
+                - generic [ref=f3e61]: ✓
+              - link "SV-A-P521-FG12P2-T53-C3H-24VDC-Exia" [ref=f3e62]:
+                - /url: /sku/9124
+            - listitem [ref=f3e63] [cursor=pointer]:
+              - generic [ref=f3e64]:
+                - checkbox [checked] [ref=f3e65]
+                - generic [ref=f3e67]: MK - распределителя к приводу
+            - listitem [ref=f3e68] [cursor=pointer]:
+              - generic [ref=f3e69]:
+                - checkbox [checked] [ref=f3e70]
+                - generic [ref=f3e72]: Фитинг резьба-трубка
+            - listitem [ref=f3e73] [cursor=pointer]:
+              - generic [ref=f3e74]:
+                - generic [ref=f3e76]: Фитинг резьба-трубка — порт 1 (питание (P))
+                - generic [ref=f3e77]: ✓
+              - link "CMC-10M-8R" [ref=f3e78]:
+                - /url: /sku/408
+            - listitem [ref=f3e79] [cursor=pointer]:
+              - generic [ref=f3e80]:
+                - checkbox [checked] [ref=f3e81]
+                - generic [ref=f3e83]: Глушитель пневматический
+            - listitem [ref=f3e84] [cursor=pointer]:
+              - generic [ref=f3e85]: Глушитель пневматический — порт 3 (выхлоп (R))
+            - listitem [ref=f3e88] [cursor=pointer]:
+              - generic [ref=f3e89]: Глушитель пневматический — порт 5 (выхлоп (S))
+            - listitem [ref=f3e92] [cursor=pointer]:
+              - generic [ref=f3e93]:
+                - checkbox [checked] [ref=f3e94]
+                - generic [ref=f3e96]: Кабельный ввод
+            - listitem [ref=f3e97] [cursor=pointer]:
+              - generic [ref=f3e98]: Кабельный ввод — отверстие 1 под кабельный ввод
+          - generic [ref=f3e101]:
+            - button "← К списку" [ref=f3e102] [cursor=pointer]
+            - button "🔄 Обновить" [ref=f3e103] [cursor=pointer]
+            - button "🧪 Обновить автоподстановку" [ref=f3e104] [cursor=pointer]
+        - main [ref=f3e105]:
+          - generic [ref=f3e106]:
+            - generic [ref=f3e107]:
+              - button "📊 Сборка" [ref=f3e108] [cursor=pointer]
+              - button "✅ Анализ соответствия" [ref=f3e109] [cursor=pointer]
+              - button "💰 Расчет цены" [ref=f3e110] [cursor=pointer]
+              - button "📄 Формирование КП" [ref=f3e111] [cursor=pointer]
+            - heading "📊 Сборка" [level=2] [ref=f3e112]
+            - generic [ref=f3e113]: Выбрано 2 из 6 компонентов
+            - generic [ref=f3e114]:
+              - textbox "Название сборки" [ref=f3e115]: Комплексный подбор SV-A-P521-FG12P2-T53-C3H-24VDC-Exia (черновик)
+              - button "💾 Сохранить" [ref=f3e116] [cursor=pointer]
+              - button "🔒 Закрепить" [ref=f3e117] [cursor=pointer]
+              - generic [ref=f3e118]: "#549"
+            - generic [ref=f3e119]: "Превью названия: SV-A-P521-FG12P2-T53-C3H-24VDC-Exia (черновик)"
+            - button "📦 Вставить модуль" [ref=f3e121] [cursor=pointer]
+          - generic [ref=f3e122]:
+            - heading [level=2] [ref=f3e123]:
+              - text: 🌍 Глобальные требования
+              - button "Свернуть" [ref=f3e124] [cursor=pointer]
+            - group [ref=f3e125]:
+              - generic [ref=f3e126]:
+                - generic [ref=f3e128]:
+                  - generic [ref=f3e129]: Взрывозащита
+                  - textbox "...или введите код взрывозащиты" [ref=f3e130]
+                  - generic [ref=f3e131]:
+                    - generic [ref=f3e132]:
+                      - generic [ref=f3e133]: Ex
+                      - combobox [ref=f3e134]:
+                        - option "Все" [selected]
+                        - option "Общепром."
+                        - option "Ex d"
+                        - option "Ex i"
+                        - option "Ex t"
+                        - option "Ex e"
+                        - option "Ex m"
+                        - option "Ex p"
+                        - option "Ex q"
+                        - option "Ex o"
+                        - option "Ex n"
+                        - option "Ex s"
+                    - generic [ref=f3e135]:
+                      - generic [ref=f3e136]: Тип
+                      - combobox [disabled] [ref=f3e137]:
+                        - option "Тип" [selected]
+                    - generic [ref=f3e138]:
+                      - generic [ref=f3e139]: Группа
+                      - combobox [disabled] [ref=f3e140]:
+                        - option "Группа" [selected]
+                        - option "IIA"
+                        - option "IIB"
+                        - option "IIC"
+                        - option "IIIA"
+                        - option "IIIB"
+                        - option "IIIC"
+                    - generic [ref=f3e141]:
+                      - generic [ref=f3e142]: T°
+                      - combobox [disabled] [ref=f3e143]:
+                        - option "T-класс" [selected]
+                        - option "T1"
+                        - option "T2"
+                        - option "T3"
+                        - option "T4"
+                        - option "T5"
+                        - option "T6"
+                        - option "T85"
+                        - option "T95"
+                        - option "T100"
+                  - generic [ref=f3e144]:
+                    - generic [ref=f3e145]: Описание
+                    - generic [ref=f3e146]: Не указан класс взрывозащиты
+                - generic [ref=f3e148]:
+                  - generic [ref=f3e149]: Температура
+                  - textbox "...или введите климатическое исполнение" [ref=f3e150]
+                  - generic [ref=f3e151]:
+                    - generic [ref=f3e152]:
+                      - generic [ref=f3e153]: Зона
+                      - combobox [ref=f3e154]:
+                        - option "—" [selected]
+                        - option "У"
+                        - option "ХЛ"
+                        - option "УХЛ"
+                        - option "О"
+                        - option "В"
+                        - option "ОМ"
+                        - option "М"
+                        - option "УТ"
+                        - option "ТМ"
+                        - option "ТС"
+                        - option "ТВ"
+                        - option "Т"
+                    - generic [ref=f3e155]:
+                      - generic [ref=f3e156]: Разм.
+                      - combobox [ref=f3e157]:
+                        - option "—" [selected]
+                        - option "1"
+                        - option "2"
+                        - option "3"
+                        - option "4"
+                        - option "5"
+                    - generic [ref=f3e158]:
+                      - generic [ref=f3e159]: t мин
+                      - spinbutton [ref=f3e160]
+                    - generic [ref=f3e161]:
+                      - generic [ref=f3e162]: t макс
+                      - spinbutton [ref=f3e163]
+                  - generic [ref=f3e164]:
+                    - generic [ref=f3e165]: Описание
+                    - generic [ref=f3e166]: Не указано климатическое исполнение
+                - generic [ref=f3e167]:
+                  - generic [ref=f3e168]: IP защита
+                  - combobox [ref=f3e169]:
+                    - option "— Не указано —"
+                    - option "IP54"
+                    - option "IP65"
+                    - option "IP66" [selected]
+                    - option "IP67"
+                    - option "IP68"
+                    - option "IP69"
+          - generic [ref=f3e170]: Выберите компонент во вкладке выше.

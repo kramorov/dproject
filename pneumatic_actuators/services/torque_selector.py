@@ -133,56 +133,15 @@ class TorqueSelectorService :
 
     @staticmethod
     def calculate_score_sr(spring: Dict , pressure: Dict , torque_with_sf: float) -> Dict :
-        """Рассчитывает рейтинг для SR привода"""
-        spring_min = min(spring['bto'] , spring['eto'])
-        spring_max = max(spring['bto'] , spring['eto'])
-        spring_center = (spring['bto'] + spring['eto']) / 2
-
-        pressure_min = min(pressure['bto'] , pressure['eto'])
-        pressure_max = max(pressure['bto'] , pressure['eto'])
-        pressure_center = (pressure['bto'] + pressure['eto']) / 2
-
-        if torque_with_sf >= spring_min :
-            return {'total_score' : 999 , 'is_valid' : False}
-
-        if torque_with_sf >= pressure_min :
-            return {'total_score' : 999 , 'is_valid' : False}
-
-        spring_deviation = abs(torque_with_sf - spring_center)
-        pressure_deviation = abs(torque_with_sf - pressure_center)
-        total_score = spring_deviation + pressure_deviation
-
-        return {
-            'total_score' : total_score ,
-            'is_valid' : True ,
-            'spring_deviation' : spring_deviation ,
-            'pressure_deviation' : pressure_deviation ,
-            'spring_center' : spring_center ,
-            'pressure_center' : pressure_center ,
-            'spring_margin' : spring_min - torque_with_sf ,
-            'pressure_margin' : pressure_min - torque_with_sf ,
-            'spring_min' : spring_min ,
-            'spring_max' : spring_max ,
-            'pressure_min' : pressure_min ,
-            'pressure_max' : pressure_max
-        }
+        """Расчёт рейтинга SR-привода — общая реализация в matching.torque_score_sr."""
+        from configurator.services.matching import torque_score_sr
+        return torque_score_sr(spring, pressure, torque_with_sf)
 
     @staticmethod
     def calculate_score_da(da_record: Dict , torque_with_sf: float) -> Dict :
-        """Рассчитывает рейтинг для DA привода"""
-        bto_value = da_record['value']
-
-        if torque_with_sf >= bto_value :
-            return {'total_score' : 999 , 'is_valid' : False}
-
-        deviation = bto_value - torque_with_sf
-
-        return {
-            'total_score' : deviation ,
-            'is_valid' : True ,
-            'bto_value' : bto_value ,
-            'margin' : deviation
-        }
+        """Расчёт рейтинга DA-привода — общая реализация в matching.torque_score_da."""
+        from configurator.services.matching import torque_score_da
+        return torque_score_da(da_record, torque_with_sf)
 
     def find_suitable_sr_actuators(self , table_model , body_model , pressure_model ,
                                    torque_with_sf: float , work_pressure_id: int ,

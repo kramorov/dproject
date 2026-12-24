@@ -22,14 +22,17 @@
 | `FilterDefinition` + `apply_filters_and_split` | `core/models/filter_definition.py`, `core/models/smart_catalog_mixin.py`; `configurator/services/filter_engine.py:76-140` | собственно отбор кандидатов |
 | `resolver.resolve_effective_requirements` | `configurator/services/resolver.py:24-63` | итоговое значение требования (own > global > cascade) |
 | `resolve_derivation_params` | `configurator/services/cascade.py:40-105` | чистое ядро каскада; переиспользуется и CR, и ai_assistant `TreeProcessor` |
+| `configurator/services/matching.py` | `numeric_match` / `ip_match` / `material_match` / `evaluate_filter` / `score_candidate` / `rank_items` / `rank_model_items` / `exd_margin` | единая семантика «требование vs факт» (`MatchResult`: assessment, reason, margin, margin_kind, penalty, fit) + рейтинг кандидатов «ближайший к требованию»; используется `compliance.py` и `filter_engine.py:filter_by_requirements` |
+| PA-рейтинг (перенесён) | `configurator/services/matching.py::torque_score_sr` / `torque_score_da`; `pneumatic_actuators/services/torque_selector.py::calculate_score_sr/da` — делегирует | формулы не менялись: DA — `bto - t`, SR — близость к центру пружины и давления |
 
 ### Легаси / мёртвый код
 
 | Механизм | Где | Статус |
 |---|---|---|
-| `ParameterBinding` | `configurator/models/parameter_binding.py` | **легаси.** Не участвует в основном потоке `filter_by_requirements`. Используется только в `parameter_filter.apply_parameter_rules` (AI-путь LSB) и в мёртвых хелперах `filter_engine` |
-| `filter_engine._load_bindings` / `_relax_soft_params` / `_score_and_sort` / `_calculate_deviation` | `configurator/services/filter_engine.py:222-491` | **мёртвый код.** Определены, но не вызываются из `filter_by_requirements` / `select_product`. Т.е. hardness / relaxation / scoring в комплексном подборе не работают |
-| `ParameterRule.hardness` / `relaxation_*` / `priority` / `parent+combine` | `configurator/models/parameter_rule.py` | **декларация без эффекта** в walkthrough. Работает только `match_type` + `match_config` (через `_build_q_from_parameter_rule`) |
+| `ParameterBinding` | `configurator/models/parameter_binding.py` | **легаси.** Не участвует в основном потоке `filter_by_requirements`. Используется только в `parameter_filter.apply_parameter_rules` (AI-путь LSB) |
+| ~~`filter_engine._load_bindings` / `_relax_soft_params` / `_score_and_sort` / `_calculate_deviation`~~ | `configurator/services/filter_engine.py` | **удалено 2026-12-24** — не вызывалось из `filter_by_requirements` / `select_product`; скоринг вынесен в `configurator/services/matching.py` |
+| `ParameterRule.hardness` / `relaxation_*` / `parent+combine` | `configurator/models/parameter_rule.py` | **декларация без эффекта** в walkthrough. Работает только `match_type` + `match_config` (через `_build_q_from_parameter_rule`) |
+| `ParameterRule.priority` | `configurator/models/parameter_rule.py` | задел под вариант C: читается `matching.rule_weights(equipment_type)`, но в `filter_engine` по умолчанию НЕ подключён (веса единичные) |
 | `PropagationRule` / `ParameterSource` | удалены из кода | подтверждено `configurator.md:198` |
 
 ---
@@ -108,8 +111,10 @@ FilterDefinition.build_filter_lookup(value)
 Здесь работает **только `match_type` + `match_config`**.
 
 `hardness`, `relaxation_strategy`, `relaxation_config`, `priority`,
-составные `parent/combine` — в walkthrough **не задействованы**
-(мёртвые `_relax_soft_params` / `_score_and_sort` в `filter_engine.py`).
+составные `parent/combine` — в walkthrough **не задействованы**.
+Прежние `_relax_soft_params` / `_score_and_sort` удалены (2026-12-24);
+скоринг кандидатов ± запас теперь в `configurator/services/matching.py`.
+`priority` зарезервирован под вариант C (`matching.rule_weights`).
 
 ---
 

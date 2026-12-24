@@ -873,3 +873,57 @@ runtests.py 57 OK, manage.py check OK,
 - ????? ?????????? ? ?????????; ???????? ??????? ???? ?????? ??????? ?? ???????
   (????????/?????????). ???????? ?? ????? ? ??????? ?????????.
 - `db.sqlite3` ? ??????? ?????? ??????? (????????? ??????, ?? ?????????).
+
+
+---
+
+# SESSION — 2026-12-24 (единая семантика сравнения и рейтинг кандидатов)
+
+## Сделано
+
+- `configurator/services/matching.py` — новый сервис единой семантики «требование vs факт»
+  и рейтинга кандидатов:
+  - `MatchResult(assessment, reason, margin, margin_kind, penalty, fit)`;
+  - `numeric_match` (температура/числа; `margin` — запас в `°C`/единицах),
+    `ip_match` (`ip_rank`, `margin_kind='IP-ранг'`), `material_match` (шкала
+    `MATERIAL_RANKS`/алиасы `BR/NI/SS`, `margin_kind='шкала материалов'`),
+    `evaluate_filter` (EXACT/THREAD/FUNCTION/EXD/BOOLEAN/CONTAINS +
+    `parameter_rule_code` ip/exd/temp для каталогов вроде cable_glands),
+    `exd_margin` (рейтинг группы + температурного класса, с кэшем);
+  - рейтинг: `score_candidate`, `rank_items`, `rank_model_items` — «ближайший к
+    требованию» (как DA-привод), ties сохраняют исходный порядок;
+    `_ranking_queryset`/`_path_kind` — select_related/prefetch_related по `_meta`,
+    кэши `exd_cache`/`ip_cache` (устранён N+1);
+  - задел под вариант C: `weights` в `score_candidate`/`rank_items` и
+    `rule_weights(equipment_type)` (читает `ParameterRule.priority`);
+    по умолчанию веса единичные;
+  - `torque_score_sr`/`torque_score_da` — формулы `TorqueSelectorService`
+    перенесены дословно; `pneumatic_actuators/services/torque_selector.py`
+    делегирует в matching (логика не менялась).
+- `configurator/services/compliance.py`:
+  - локальные копии `MATERIAL_RANKS`/`_eval_*` заменены обёртками над `matching`;
+  - generic- и PA-строки отдают `margin`/`margin_kind`;
+  - PA-оценка переведена на `MatchResult` (`_pa_match`/`_pa_match_exd`/`_pa_match_torque`);
+  - Exd-compatible штраф не ниже 0.25 (`fit < 1.0`, не путается с exact);
+  - удалены мёртвые `_evaluate`/`_eval_ip`/`_to_bool` и лишние импорты.
+- `configurator/services/filter_engine.py`:
+  - удалён мёртвый блок `_load_bindings/_relax_soft_params/_get_relaxed_values/_
+    score_and_sort/_score_torque_proximity/_calculate_deviation`;
+  - после `apply_filters_and_split` кандидаты и `compatible_candidates`
+    ранжируются `rank_model_items` (`match_penalty`, `match_fit` в карточке);
+  - ошибка ранжирования логируется с `exc_info=True`.
+- `configurator/tests/test_matching.py` (16 тестов) подключён в `runtests.py`.
+
+## Проверено
+
+- `python manage.py check` — no issues.
+- `python configurator/tests/runtests.py` — 84 OK (FAIL 0, ERROR 0).
+- Смоук сборки 549: compliance отдаёт `margin`/`margin_kind` (generic и PA);
+  кандидаты компонента 5273 — `match_penalty`/`match_fit`; `rank_items`
+  делает 2 запроса (кэши Exd/IP), суммарно 315 против 300 без ранжирования.
+
+## Решения
+
+- Вариант B с оглядкой на C; пневмоприводы — только перенос в `matching` без
+  изменения логики; для остальных «чем ближе к требованию, тем выше».
+- `db.sqlite3` и `.playwright-mcp/*` не коммитились; коммит — пользователь.

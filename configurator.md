@@ -209,7 +209,13 @@ GET    /api/configurator/admin/equipment-type-parameters/schema/?equipment_type=
   (`assemblies/services/delete.py`), права `configurator.rules`
 - ✅ «Анализ соответствия»: `GET /assemblies/{id}/compliance/`
   (`configurator/services/compliance.py`) — таблица требование/источник/фильтр/факт/оценка
-  по каждому компоненту, ветка PA и шкала материалов
+  по каждому компоненту, ветка PA и шкала материалов; строки отдают `margin`/`margin_kind`
+- ✅ `configurator/services/matching.py` — единая семантика сравнения
+  (`MatchResult`: assessment/reason/margin/margin_kind/penalty/fit; `numeric_match`,
+  `ip_match`, `material_match`, `evaluate_filter`, `exd_margin`) и рейтинг кандидатов
+  (`score_candidate`, `rank_items`, `rank_model_items` — «минимальное отклонение»;
+  `filter_by_requirements` добавляет `match_penalty`/`match_fit`); PA-рейтинг
+  `torque_score_sr`/`torque_score_da` перенесён сюда, `TorqueSelectorService` делегирует
 - ✅ «Расчет цены»: `GET /assemblies/{id}/price/` (`assemblies/services/price.py`)
 - ✅ вкладки окна `/selector/complex/{id}`: «Сборка», «Анализ соответствия»,
   «Расчет цены», «Формирование КП»

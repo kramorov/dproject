@@ -23,31 +23,15 @@ from configurator.services.filter_engine import (
     is_empty_filter_param,
     get_filter_definitions_for_model,
 )
+from configurator.services.matching import (
+    evaluate_filter,
+    ip_match,
+    material_match,
+    numeric_match,
+)
 from configurator.services.provenance import build_requirement_sources
 from configurator.services.registry import get_product_model_class
 from core.models.filter_definition import FilterType
-
-# ── Шкала материалов «чем больше, тем лучше» (эвристика) ──
-# Доменное решение не окончательное: «лучше» зависит от требований
-# (например, коррозионная стойкость → нерж.; прочность → сталь).
-MATERIAL_RANKS = {
-    'plast': 0,
-    'anodized-aluminium': 10,
-    'cast-iron': 20,
-    'brass': 30,
-    'BRONZE-NI': 35,
-    'bronze': 35,
-    'steel': 40,
-    'stainless-steel': 50,
-}
-# Коды из локальных справочников материалов (например, cable_glands) → канон.
-MATERIAL_CODE_ALIASES = {
-    'BR': 'brass',
-    'NI': 'BRONZE-NI',
-    'SS': 'stainless-steel',
-}
-
-MATERIAL_FIELD_MARKERS = ('material',)
 
 ASSESSMENT_LABELS = {
     'exact': 'Соответствует',
@@ -63,13 +47,6 @@ SOURCE_LABELS = {
     'derivation': 'Из параметров родителя',
     'unknown': 'Источник не определён',
 }
-
-# Типы фильтров, которые нельзя оценить точным равенством.
-_NON_COMPARABLE_TYPES = (
-    FilterType.FK_CASCADE,
-    FilterType.COMPATIBLE_CASCADE,
-    FilterType.CLIMATE_CASCADE,
-)
 
 # ── PA: описание параметров формы (как _get_pa_filter_schema) ──
 
@@ -179,7 +156,10 @@ def _generic_rows(cr, obj, cache, options_cache) -> list[dict]:
         exact_value = params.get(f'{param_name}_exact')
 
         actual_raw, actual_display = _extract_actual(fd, obj)
-        assessment, reason = _evaluate(fd, req_value, actual_raw, obj, opt_map, exact_value=exact_value)
+        match = evaluate_filter(
+            fd, req_value, actual_raw, obj, opt_map=opt_map, exact_value=exact_value,
+        )
+        assessment, reason = match.assessment, match.reason
 
         rows.append({
             'param_name': param_name,
@@ -193,6 +173,8 @@ def _generic_rows(cr, obj, cache, options_cache) -> list[dict]:
             'assessment': assessment,
             'assessment_label': ASSESSMENT_LABELS.get(assessment, assessment),
             'reason': reason,
+            'margin': match.margin,
+            'margin_kind': match.margin_kind,
         })
     return rows
 
@@ -421,222 +403,22 @@ def _raw_value(raw) -> tuple[Any, str]:
 
 # ── Evaluation (generic) ──
 
-def _evaluate(fd, req_value, actual_raw, obj, opt_map, exact_value=None) -> tuple[str, str]:
-    """Оценка соответствия: (assessment, reason)."""
-    if obj is None:
-        return 'no_selection', 'Компонент не выбран — сравнение невозможно'
-    if actual_raw is None:
-        return 'no_data', 'У выбранного продукта нет значения для этого параметра'
-
-    ft = fd.filter_type
-
-    if ft == FilterType.EXD_COMPATIBLE:
-        try:
-            cls = fd.classify_match(obj, req_value, exact_value)
-        except Exception:
-            cls = None
-        if cls == 'exact':
-            return 'exact', 'Точное совпадение вида взрывозащиты'
-        if cls == 'compatible':
-            return 'compatible', 'Вид взрывозащиты совместим с требованием'
-        return 'mismatch', 'Вид взрывозащиты не входит в совместимые'
-
-    if ft in (FilterType.THREAD_COMPATIBLE, FilterType.FUNCTION_COMPATIBLE):
-        try:
-            cls = fd.classify_match(obj, req_value, None)
-        except Exception:
-            cls = None
-        if cls == 'exact':
-            return 'exact', 'Точное совпадение'
-        if cls == 'compatible':
-            return 'compatible', 'Совместимое присоединение/исполнение'
-        # fallback: сверка по id через lookup (для скалярных/составных путей)
-        fallback = _match_by_lookup(fd, req_value, actual_raw)
-        if fallback:
-            return fallback
-        return 'mismatch', 'Не совпадает с требованием'
-
-    if ft == FilterType.IP_RANK:
-        return _eval_ip(req_value, actual_raw)
-
-    if ft in (FilterType.TEMP_MIN, FilterType.MAX):
-        # __lte: фактическое значение должно быть не больше требуемого
-        return _eval_numeric(req_value, actual_raw, le=True)
-
-    if ft in (FilterType.TEMP_MAX, FilterType.MIN):
-        # __gte: фактическое значение должно быть не меньше требуемого
-        return _eval_numeric(req_value, actual_raw, le=False)
-
-    if ft == FilterType.BOOLEAN:
-        rv = _to_bool(req_value)
-        av = _to_bool(actual_raw)
-        if rv is None or av is None:
-            return 'no_data', 'Невозможно сравнить булевы значения'
-        return ('exact', 'Совпадает') if rv == av else ('mismatch', 'Не совпадает')
-
-    if ft == FilterType.CONTAINS:
-        if _norm(req_value).lower() in _raw_name(actual_raw).lower():
-            return 'exact', 'Совпадает'
-        return 'mismatch', f"Ожидалось вхождение «{req_value}», фактически «{_raw_name(actual_raw)}»"
-
-    if ft in _NON_COMPARABLE_TYPES:
-        return 'no_data', 'Тип фильтра не поддерживает оценку соответствия'
-
-    # EXACT / CHOICE / MATERIAL / прочее
-    material_check = _eval_material(fd, req_value, actual_raw, opt_map)
-    if material_check is not None:
-        return material_check
-
-    if _norm(req_value) == _norm(_raw_id(actual_raw)):
-        return 'exact', 'Точное совпадение'
-    # fallback по отображаемым именам (если req — строка-имя, а raw — объект)
-    req_name = opt_map.get(str(req_value)) or str(req_value)
-    if hasattr(actual_raw, 'name') and str(getattr(actual_raw, 'name', '')) == req_name:
-        return 'exact', 'Точное совпадение'
-    return 'mismatch', f"Ожидалось «{req_name}», фактически «{_raw_name(actual_raw)}»"
-
-
-def _match_by_lookup(fd, req_value, actual_raw):
-    actual_id = getattr(actual_raw, 'pk', actual_raw)
-    try:
-        actual_id_int = int(actual_id)
-    except (ValueError, TypeError):
-        return None
-    try:
-        _lookup, converted = fd.build_filter_lookup(req_value)
-    except Exception:
-        return None
-    if isinstance(converted, (list, tuple, set)):
-        ids = set()
-        for v in converted:
-            try:
-                ids.add(int(v))
-            except (ValueError, TypeError):
-                continue
-        if actual_id_int in ids:
-            return 'compatible', 'Совместимое присоединение/исполнение'
-    elif converted is not None:
-        try:
-            if int(converted) == actual_id_int:
-                return 'compatible', 'Совместимое присоединение/исполнение'
-        except (ValueError, TypeError):
-            pass
-    return None
-
-
-def _eval_ip(req_value, actual_raw) -> tuple[str, str]:
-    try:
-        from params.models import IpOption
-        req = IpOption.objects.filter(pk=int(req_value)).first()
-        act = actual_raw
-        if act is not None and not hasattr(act, 'ip_rank'):
-            act = IpOption.objects.filter(pk=getattr(act, 'pk', None)).first()
-        if not req or not act:
-            return 'no_data', 'Справочник IP не найден'
-        req_rank = getattr(req, 'ip_rank', None)
-        act_rank = getattr(act, 'ip_rank', None)
-        if req_rank is None or act_rank is None:
-            return 'no_data', 'Нет IP-ранга у записи'
-        if act_rank == req_rank:
-            return 'exact', f"IP-ранг {act_rank} = требуемому"
-        if act_rank > req_rank:
-            return 'compatible', f"IP-ранг {act_rank} выше требуемого {req_rank}"
-        return 'mismatch', f"IP-ранг {act_rank} ниже требуемого {req_rank}"
-    except Exception as e:
-        return 'no_data', f'Ошибка сравнения IP: {e}'
-
-
 def _eval_numeric(req_value, actual_raw, *, le: bool) -> tuple[str, str]:
-    try:
-        rv = float(req_value)
-        av = float(actual_raw)
-    except (ValueError, TypeError):
-        return 'no_data', 'Невозможно сравнить числовые значения'
-    if le:
-        # Требование «не более» / минимальная температура: фактическое <= требуемого
-        if abs(av - rv) < 1e-9:
-            return 'exact', f'Точно {av:g}'
-        if av < rv:
-            return 'compatible', f'{av:g} лучше требуемого {rv:g} (запас)'
-        return 'mismatch', f'{av:g} хуже требуемого {rv:g}'
-    # Требование «не менее» / максимальная температура: фактическое >= требуемого
-    if abs(av - rv) < 1e-9:
-        return 'exact', f'Точно {av:g}'
-    if av > rv:
-        return 'compatible', f'{av:g} лучше требуемого {rv:g} (запас)'
-    return 'mismatch', f'{av:g} хуже требуемого {rv:g}'
+    res = numeric_match(req_value, actual_raw, le=le)
+    return res.assessment, res.reason
 
 
 def _eval_material(fd, req_value, actual_raw, opt_map):
-    """Сравнение материалов по шкале MATERIAL_RANKS (если поле — материал)."""
-    field_name = (getattr(fd, 'model_field', '') or '') + ' ' + (getattr(fd, 'param_name', '') or '')
-    if not any(marker in field_name.lower() for marker in MATERIAL_FIELD_MARKERS):
+    res = material_match(fd, req_value, actual_raw, opt_map)
+    if res is None:
         return None
-
-    source_model = getattr(fd, 'source_model', None)
-    req_code = _material_code(req_value, opt_map, fd=fd, source_model=source_model)
-    act_code = _material_code(_raw_id(actual_raw), None, raw_obj=actual_raw, fd=fd)
-    if not req_code or not act_code:
-        return None
-    req_code = MATERIAL_CODE_ALIASES.get(req_code, req_code)
-    act_code = MATERIAL_CODE_ALIASES.get(act_code, act_code)
-    r_req = MATERIAL_RANKS.get(req_code)
-    r_act = MATERIAL_RANKS.get(act_code)
-    if r_req is None or r_act is None:
-        # неизвестная позиция — только точное совпадение
-        if req_code == act_code:
-            return 'exact', 'Точное совпадение материала'
-        return 'mismatch', f'Материал {act_code} не совпадает с требуемым {req_code}'
-
-    req_name = opt_map.get(str(req_value)) or req_code
-    act_name = _raw_name(actual_raw) or act_code
-    if req_code == act_code:
-        return 'exact', f'Точное совпадение материала ({act_name})'
-    if r_act > r_req:
-        return 'compatible', f'{act_name} не хуже требуемого {req_name} (по шкале материалов)'
-    return 'mismatch', f'{act_name} хуже требуемого {req_name} (по шкале материалов)'
+    return res.assessment, res.reason
 
 
-def _material_code(value, opt_map, fd=None, raw_obj=None, source_model=None) -> str | None:
-    """Код материала из значения требования или объекта материала.
-
-    Справочник определяется моделью фильтра (fd.source_model): например,
-    у cable-gland это CableGlandBodyMaterial (BR/NI/SS), у фитингов —
-    MaterialGeneral (stainless-steel/...). Жёсткий MaterialGeneral неверен.
-    """
-    if raw_obj is not None and getattr(raw_obj, 'code', None):
-        return raw_obj.code
-    if value is None:
-        return None
-    # 1) справочник, заданный в фильтре
-    if source_model is None and fd is not None:
-        source_model = getattr(fd, 'source_model', None)
-    if source_model is not None:
-        try:
-            m = source_model.objects.filter(pk=int(value)).first()
-            if m is not None:
-                return getattr(m, 'code', None) or str(m)
-        except (ValueError, TypeError):
-            pass
-        except Exception:
-            pass
-    # 2) MaterialGeneral (общая шкала)
-    try:
-        from materials.models import MaterialGeneral
-        m = MaterialGeneral.objects.filter(pk=int(value)).first()
-        if m is not None:
-            return m.code
-    except Exception:
-        pass
-    if isinstance(value, str) and (value in MATERIAL_RANKS or value in MATERIAL_CODE_ALIASES):
-        return value
-    return None
-
-
-# ── PA branch ──
+# PA branch
 
 class _SimpleFD:
-    """Минимальный дескриптор фильтра для PA-строк (совместим с _evaluate)."""
+    """Минимальный дескриптор фильтра для PA-строк (совместим с evaluate_filter)."""
 
     def __init__(self, param_name, label, filter_type, model_field='', source_model=None):
         self.param_name = param_name
@@ -731,7 +513,8 @@ def _pa_rows(cr, obj, cache=None, options_cache=None) -> list[dict]:
         detail = src.get('detail') or {}
 
         actual_raw, actual_display, actual_note = _pa_actual(param_name, obj, params)
-        assessment, reason = _pa_evaluate(param_name, fd, req_value, actual_raw, obj, params, opt_map)
+        match = _pa_match(param_name, fd, req_value, actual_raw, obj, params, opt_map)
+        assessment, reason = match.assessment, match.reason
         if actual_note and actual_display == '—':
             actual_display = actual_note
 
@@ -747,6 +530,8 @@ def _pa_rows(cr, obj, cache=None, options_cache=None) -> list[dict]:
             'assessment': assessment,
             'assessment_label': ASSESSMENT_LABELS.get(assessment, assessment),
             'reason': reason,
+            'margin': match.margin,
+            'margin_kind': match.margin_kind,
         })
     return rows
 
@@ -819,43 +604,51 @@ def _pa_actual(param_name, obj, params):
     return None, '—', ''
 
 
-def _pa_evaluate(param_name, fd, req_value, actual_raw, obj, params, opt_map):
+def _pa_match(param_name, fd, req_value, actual_raw, obj, params, opt_map):
+    """Единая оценка PA-параметра через configurator.services.matching."""
+    from configurator.services.matching import MatchResult
+
     if obj is None:
-        return 'no_selection', 'Компонент не выбран — сравнение невозможно'
+        return MatchResult('no_selection', 'Компонент не выбран — сравнение невозможно')
     if param_name == 'air_pressure_id':
-        return 'no_data', 'Условие подбора (не характеристика изделия)'
+        return MatchResult('no_data', 'Условие подбора (не характеристика изделия)')
     if actual_raw is None:
-        return 'no_data', 'У выбранного продукта нет значения для этого параметра'
+        return MatchResult('no_data', 'У выбранного продукта нет значения для этого параметра')
 
     if param_name in ('torque_without_safety', 'safety_factor'):
-        return _pa_eval_torque(param_name, req_value, actual_raw, params, obj)
+        return _pa_match_torque(param_name, req_value, actual_raw, params)
     if param_name == 'ip_id':
-        return _eval_ip(req_value, actual_raw)
+        return ip_match(req_value, actual_raw)
     if param_name in ('exd', 'exd_id'):
-        return _pa_eval_exd(req_value, actual_raw, params)
+        return _pa_match_exd(req_value, actual_raw, params)
     if param_name in ('temp_min', 'temp_max'):
-        if param_name == 'temp_min':
-            return _eval_numeric(req_value, actual_raw, le=True)
-        return _eval_numeric(req_value, actual_raw, le=False)
+        le = (param_name == 'temp_min')
+        return numeric_match(req_value, actual_raw, le=le, kind='°C', scale=10.0)
     if param_name in ('body_material_id', 'shaft_material_id'):
-        return _eval_material(fd, req_value, actual_raw, opt_map) or _pa_eval_exact(req_value, actual_raw, opt_map)
-    return _pa_eval_exact(req_value, actual_raw, opt_map)
+        res = material_match(fd, req_value, actual_raw, opt_map)
+        if res is not None:
+            return res
+        return _pa_match_exact(req_value, actual_raw, opt_map)
+    return _pa_match_exact(req_value, actual_raw, opt_map)
 
 
-def _pa_eval_exact(req_value, actual_raw, opt_map):
+def _pa_match_exact(req_value, actual_raw, opt_map):
+    from configurator.services.matching import MatchResult
     if _norm(req_value) == _norm(_raw_id(actual_raw)):
-        return 'exact', 'Точное совпадение'
+        return MatchResult('exact', 'Точное совпадение', margin=0.0, penalty=0.0)
     req_name = opt_map.get(str(req_value)) or str(req_value)
     act_name = _raw_name(actual_raw) or str(_raw_id(actual_raw))
     if req_name == act_name:
-        return 'exact', 'Точное совпадение'
-    return 'mismatch', f'Ожидалось «{req_name}», фактически «{act_name}»'
+        return MatchResult('exact', 'Точное совпадение', margin=0.0, penalty=0.0)
+    return MatchResult('mismatch', f'Ожидалось «{req_name}», фактически «{act_name}»',
+                       penalty=1e6)
 
 
-def _pa_eval_exd(req_value, actual_ids, params):
+def _pa_match_exd(req_value, actual_ids, params):
+    from configurator.services.matching import MatchResult, exd_margin
     req_ids = set(_as_int_list(req_value))
     if not req_ids:
-        return 'no_data', 'Не удалось разобрать требование взрывозащиты'
+        return MatchResult('no_data', 'Не удалось разобрать требование взрывозащиты')
     actual_ids = set(actual_ids or [])
     exact_id = params.get('exd_exact_id')
     try:
@@ -863,36 +656,66 @@ def _pa_eval_exd(req_value, actual_ids, params):
     except (TypeError, ValueError):
         exact_int = None
     if exact_int is not None and exact_int in actual_ids:
-        return 'exact', 'Точное совпадение вида взрывозащиты'
+        return MatchResult('exact', 'Точное совпадение вида взрывозащиты',
+                           margin=0.0, margin_kind='класс Ex', penalty=0.0)
     if len(req_ids) == 1 and next(iter(req_ids)) in actual_ids:
-        return 'exact', 'Точное совпадение вида взрывозащиты'
+        return MatchResult('exact', 'Точное совпадение вида взрывозащиты',
+                           margin=0.0, margin_kind='класс Ex', penalty=0.0)
     if req_ids & actual_ids:
-        return 'compatible', 'Вид взрывозащиты совместим с требованием'
-    return 'mismatch', 'Вид взрывозащиты не входит в совместимые'
+        margin, kind = exd_margin(req_value, actual_ids, exact_value=exact_int)
+        penalty = max(penalty_from_margin(margin), 0.25) if margin is not None else 0.25
+        return MatchResult('compatible', 'Вид взрывозащиты совместим с требованием',
+                           margin=margin, margin_kind=kind, penalty=penalty)
+    return MatchResult('mismatch', 'Вид взрывозащиты не входит в совместимые',
+                       margin=None, margin_kind='класс Ex', penalty=1e6)
 
 
-def _pa_eval_torque(param_name, req_value, actual_torque, params, obj):
+def penalty_from_margin(margin):
+    if margin is None:
+        return 0.0
+    if margin < 0:
+        return 1e6
+    return float(margin)
+
+
+def _pa_match_torque(param_name, req_value, actual_torque, params):
+    from configurator.services.matching import MatchResult
     tws = _safe_float(params.get('torque_without_safety'))
     sf = _safe_float(params.get('safety_factor')) or 1.0
     torque_available = _safe_float(actual_torque)
     if torque_available is None:
-        return 'no_data', 'Нет данных по моменту выбранного корпуса'
+        return MatchResult('no_data', 'Нет данных по моменту выбранного корпуса')
     if param_name == 'torque_without_safety':
         if tws is None:
-            return 'no_data', 'Не задан момент без запаса'
+            return MatchResult('no_data', 'Не задан момент без запаса')
         need = tws * sf
+        margin = torque_available - need
         if torque_available + 1e-9 >= need:
-            return 'compatible', f'Макс. момент {torque_available:g} Нм ≥ требуемого {need:g} Нм'
-        return 'mismatch', f'Макс. момент {torque_available:g} Нм < требуемого {need:g} Нм'
+            return MatchResult(
+                'compatible',
+                f'Макс. момент {torque_available:g} Нм ≥ требуемого {need:g} Нм',
+                margin=float(margin), margin_kind='Нм',
+                penalty=max(margin, 0.25) / 10.0,
+            )
+        return MatchResult('mismatch',
+                           f'Макс. момент {torque_available:g} Нм < требуемого {need:g} Нм',
+                           margin=float(margin), margin_kind='Нм', penalty=1e6)
     # safety_factor: фактический запас = доступный момент / требуемый без запаса
     if not tws:
-        return 'no_data', 'Не задан момент без запаса'
+        return MatchResult('no_data', 'Не задан момент без запаса')
     actual_sf = torque_available / tws
     if abs(actual_sf - sf) < 1e-6:
-        return 'exact', f'Фактический запас {actual_sf:.2f} = требуемому {sf:g}'
+        return MatchResult('exact', f'Фактический запас {actual_sf:.2f} = требуемому {sf:g}',
+                           margin=0.0, margin_kind='запас', penalty=0.0)
+    margin = actual_sf - sf
     if actual_sf > sf:
-        return 'compatible', f'Фактический запас {actual_sf:.2f} ≥ требуемого {sf:g}'
-    return 'mismatch', f'Фактический запас {actual_sf:.2f} < требуемого {sf:g}'
+        return MatchResult('compatible',
+                           f'Фактический запас {actual_sf:.2f} ≥ требуемого {sf:g}',
+                           margin=float(margin), margin_kind='запас',
+                           penalty=max(margin, 0.25))
+    return MatchResult('mismatch',
+                       f'Фактический запас {actual_sf:.2f} < требуемого {sf:g}',
+                       margin=float(margin), margin_kind='запас', penalty=1e6)
 
 
 def _pa_max_torque(obj, pressure_id):
@@ -936,19 +759,6 @@ def _raw_name(value):
 
 def _norm(value) -> str:
     return str(value).strip() if value is not None else ''
-
-
-def _to_bool(value):
-    if isinstance(value, bool):
-        return value
-    if isinstance(value, (int, float)):
-        return bool(value)
-    s = str(value).strip().lower()
-    if s in ('true', '1', 'yes', 'on'):
-        return True
-    if s in ('false', '0', 'no', 'off'):
-        return False
-    return None
 
 
 def _summarize_rows(rows: list[dict]) -> dict:

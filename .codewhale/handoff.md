@@ -6,6 +6,42 @@
 
 ## Последняя сессия — 2026-12-24
 
+### Единая семантика сравнения и рейтинг (`configurator/services/matching.py`)
+
+- Новый сервис `configurator/services/matching.py` — единая семантика «требование vs факт»
+  и рейтинг кандидатов:
+  - `MatchResult(assessment, reason, margin, margin_kind, penalty, fit)`;
+  - `numeric_match` (температура/числа, `margin=запас`, `°C`), `ip_match` (`ip_rank`, `IP-ранг`),
+    `material_match` (`MATERIAL_RANKS`/алиасы, `шкала материалов`), `evaluate_filter`
+    (EXACT/THREAD/FUNCTION/EXD/BOOLEAN/CONTAINS + `parameter_rule_code` ip/exd/temp для
+    каталогов вроде cable_glands), `exd_margin` (рейтинг группы + температурного класса);
+  - рейтинг: `score_candidate`, `rank_items`, `rank_model_items` — «минимальное отклонение»
+    (как DA-привод), ties сохраняют исходный порядок; `_ranking_queryset`/`_path_kind` —
+    select_related/prefetch_related по `_meta`, кэши `exd_cache`/`ip_cache` (N+1 убран);
+  - задел под вариант C: `weights` в `score_candidate`/`rank_items` + `rule_weights(et)`
+    (читает `ParameterRule.priority`); по умолчанию веса единичные.
+  - `torque_score_sr`/`torque_score_da` — логика `TorqueSelectorService` перенесена
+    дословно; `pneumatic_actuators/services/torque_selector.py::calculate_score_sr/da`
+    делегируют в matching. Формулы и словари ответа не менялись.
+- `configurator/services/compliance.py`: локальные копии `MATERIAL_RANKS`/`_eval_*`
+  заменены обёртками над `matching`; generic- и PA-строки отдают `margin`/`margin_kind`;
+  PA-оценка переведена на `MatchResult` (`_pa_match`/`_pa_match_exd`/`_pa_match_torque`);
+  удалены мёртвые `_evaluate`/`_eval_ip`/`_to_bool` и лишние импорты. Exd-compatible
+  штраф не ниже 0.25 (`fit < 1.0`, не путается с exact).
+- `configurator/services/filter_engine.py`: удалён мёртвый блок
+  `_load_bindings/_relax_soft_params/_get_relaxed_values/_score_and_sort/_
+  score_torque_proximity/_calculate_deviation`; после `apply_filters_and_split`
+  кандидаты и `compatible_candidates` ранжируются `rank_model_items` (`match_penalty`,
+  `match_fit` в карточке кандидата); ошибка ранжирования логируется с `exc_info=True`.
+- Тесты: `configurator/tests/test_matching.py` (16 тестов: numeric/IP/материал,
+  паритет `TorqueSelectorService` с matching, сортировка, веса, missing object → в конец,
+  Exd-compatible penalty>0, fit_score) — подключён в `runtests.py`.
+- Проверено: `python manage.py check` — no issues; `python configurator/tests/runtests.py` —
+  84 OK; смоук сборки 549: строки compliance с `margin`/`margin_kind` (generic и PA),
+  кандидаты 5273 — `match_penalty`/`match_fit`. Не закоммичено (коммит — пользователь).
+- Решения: вариант B с оглядкой на C; пневмоприводы — только перенос в matching без
+  изменения логики; для всех остальных «чем ближе к требованию, тем выше».
+
 ### Переопределение требований + «Из параметров {артикул}» + карточка анализа
 
 - `frontend/src/pages/ComplexSelectionPage.vue`: числовые фильтры (`isNumeric`:
@@ -153,6 +189,11 @@
 - **`db.sqlite3` не коммитить** (локальный тестовый аккаунт и правки данных).
 - **`dompurify` не установлен** в `frontend/node_modules` — `npm run build` падает
   на `ComplexSelectionPage.vue`; установить пакет и пересобрать.
-- **Шкала материалов** (`MATERIAL_RANKS`) — эвристика; вынести в правила сравнения,
-  если потребуется учитывать условия эксплуатации.
+- **Шкала материалов** (`MATERIAL_RANKS` в `configurator/services/matching.py`) — эвристика;
+  вынести в правила сравнения, если потребуется учитывать условия эксплуатации.
+- **Рейтинг кандидатов**: `match_penalty`/`match_fit` и `margin`/`margin_kind` отдаются API;
+  `margin`/`margin_kind` выведены в таблице «Анализ соответствия» отдельной колонкой
+  «Запас» (`complianceMargin(row)`); `match_penalty`/`match_fit` в карточках кандидатов
+  пока не отображаются; `ParameterRule.priority` (`rule_weights`) — задел C,
+  не подключён по умолчанию.
 - **`ai/ai`** — не нашего производства, не трогать.

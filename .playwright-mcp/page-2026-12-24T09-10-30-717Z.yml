@@ -1,0 +1,57 @@
+- generic [ref=e3]:
+  - banner [ref=e4]:
+    - link "На главную" [ref=e6] [cursor=pointer]:
+      - /url: /
+    - navigation [ref=e7]:
+      - generic [ref=e8]:
+        - generic [ref=e9]: Каталоги ▾
+        - generic [ref=e11]: Конфигураторы ▾
+        - generic [ref=e13]: ЕТТ ▾
+        - generic [ref=e15]: AI ▾
+        - generic [ref=e17]: Заявки клиентов ▾
+        - generic [ref=e19]: О проекте ▾
+    - generic [ref=e22]:
+      - generic [ref=e23]: Глобальный поиск модели по артикулу
+      - textbox "Глобальный поиск модели по артикулу" [ref=e25]:
+        - /placeholder: Введите артикул…
+    - generic [ref=e26]:
+      - generic [ref=e27] [cursor=pointer]
+      - link "Избранное" [ref=e32] [cursor=pointer]:
+        - /url: /favorites
+    - generic [ref=e35]:
+      - generic [ref=e36]:
+        - button "RU" [ref=e37] [cursor=pointer]
+        - button "EN" [ref=e38] [cursor=pointer]
+        - button "中文" [ref=e39] [cursor=pointer]
+      - link "Вход" [ref=e40] [cursor=pointer]:
+        - /url: /login
+  - main [ref=e41]:
+    - generic [ref=e43]:
+      - generic [ref=e45]:
+        - heading "Вход" [level=1] [ref=e46]
+        - paragraph [ref=e47]: Войдите в личный кабинет для доступа к администрированию
+        - generic [ref=e48]:
+          - generic [ref=e49]:
+            - generic [ref=e50]: Логин
+            - textbox "Введите логин" [ref=e51]
+          - generic [ref=e52]:
+            - generic [ref=e53]: Пароль
+            - textbox "Введите пароль" [ref=e54]
+          - button "Войти" [ref=e55] [cursor=pointer]
+      - generic [ref=e58]:
+        - heading "Регистрация" [level=1] [ref=e59]
+        - paragraph [ref=e60]: Создайте аккаунт для доступа к каталогу и подбору оборудования
+        - generic [ref=e61]:
+          - generic [ref=e62]:
+            - generic [ref=e63]: Логин
+            - textbox "Придумайте логин" [ref=e64]
+          - generic [ref=e65]:
+            - generic [ref=e66]: Email
+            - textbox "your@email.com" [ref=e67]
+          - generic [ref=e68]:
+            - generic [ref=e69]: Пароль
+            - textbox "Минимум 6 символов" [ref=e70]
+          - generic [ref=e71]:
+            - generic [ref=e72]: Подтверждение пароля
+            - textbox "Повторите пароль" [ref=e73]
+          - button "Зарегистрироваться" [ref=e74] [cursor=pointer]

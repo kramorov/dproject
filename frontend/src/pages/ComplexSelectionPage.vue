@@ -166,6 +166,7 @@
                       <th>Откуда пришло</th>
                       <th>Значение в фильтре</th>
                       <th>Значение выбранного параметра</th>
+                      <th>Запас</th>
                       <th>Оценка</th>
                     </tr>
                   </thead>
@@ -175,6 +176,7 @@
                       <td :title="row.source_detail">{{ row.source_label }}</td>
                       <td>{{ row.filter_value }}</td>
                       <td>{{ row.actual_value }}</td>
+                      <td class="compliance-margin">{{ complianceMargin(row) }}</td>
                       <td><span class="assess" :class="'assess-' + row.assessment" :title="row.reason">{{ row.assessment_label }}</span></td>
                     </tr>
                   </tbody>
@@ -1115,6 +1117,17 @@ export default {
       return status
     },
 
+    // Числовой запас строки анализа соответствия: +3 °C, -16 IP-ранг, 0 — точно.
+    complianceMargin(row) {
+      const m = row && row.margin
+      if (m === null || m === undefined || m === '') return '—'
+      const num = Number(m)
+      if (!Number.isFinite(num)) return String(m)
+      const sign = num > 0 ? '+' : ''
+      const value = sign + (Math.abs(num) >= 0.01 ? num.toFixed(2).replace(/\.?0+$/, '') : String(num))
+      return row.margin_kind ? `${value} ${row.margin_kind}` : value
+    },
+
     isNumeric(field) {
       // Числовые фильтры (kv_min/kv_max, temp_min/temp_max, gte/lte) — number-input,
       // а не select со значениями каталога.
@@ -1449,6 +1462,7 @@ h3 { margin: 0 0 8px; font-size: 1rem; }
 .assess-compatible { background: #e0f2fe; color: #075985; }
 .assess-mismatch { background: #fee2e2; color: #b91c1c; }
 .assess-no_selection, .assess-no_data { background: #f3f4f6; color: #6b7280; }
+.compliance-margin { white-space: nowrap; font-variant-numeric: tabular-nums; color: #374151; }
 .price-total { margin-top: 10px; text-align: right; font-size: 0.95rem; }
 .quotation-summary { font-size: 0.9rem; margin: 8px 0 12px; }
 .quotation-summary .missing { color: #b45309; }
