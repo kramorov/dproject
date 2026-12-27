@@ -188,33 +188,12 @@
 
           <section v-else-if="activeTab === 'price'" class="section">
             <h2>💰 Расчет цены</h2>
-            <div v-if="priceLoading" class="hint">Загрузка...</div>
-            <div v-else-if="priceError" class="error-msg">
-              {{ priceError }}
-              <button class="btn-secondary btn-small" @click="loadPrice">Повторить</button>
-            </div>
-            <div v-else-if="!price || !price.items || !price.items.length" class="hint">В сборке нет выбранных позиций с SKU для расчёта.</div>
-            <div v-else>
-              <p v-if="price.missing_prices" class="warning-msg">
-                У {{ price.missing_prices }} позиций нет актуальной цены — они не включены в итог.
-              </p>
-              <table class="compliance-table">
-                <thead>
-                  <tr><th>№</th><th>Артикул</th><th>Наименование</th><th>Кол-во</th><th>Цена, ₽</th><th>Сумма, ₽</th></tr>
-                </thead>
-                <tbody>
-                  <tr v-for="item in price.items" :key="item.n">
-                    <td>{{ item.n }}</td>
-                    <td><code>{{ item.code }}</code></td>
-                    <td>{{ item.name }}</td>
-                    <td>{{ item.quantity }}</td>
-                    <td>{{ item.price != null ? formatMoney(item.price) : '—' }}</td>
-                    <td>{{ item.sum != null ? formatMoney(item.sum) : '—' }}</td>
-                  </tr>
-                </tbody>
-              </table>
-              <div class="price-total">Итого: <strong>{{ formatMoney(price.total) }} ₽</strong></div>
-            </div>
+            <PriceCalculationPanel
+              v-if="assembly"
+              ref="pricePanel"
+              :assembly-id="assembly.id"
+              @calculation-change="onPriceCalculationChange"
+            />
           </section>
 
           <section v-else-if="activeTab === 'quotation'" class="section">
@@ -225,8 +204,12 @@
             <div v-else-if="price">
               <p class="quotation-summary">
                 Позиций: <strong>{{ price.lines_count }}</strong>
-                <span v-if="price.lines_count"> · Сумма: <strong>{{ formatMoney(price.total) }} ₽</strong></span>
+                <span v-if="price.lines_count"> · Сумма: <strong>{{ formatMoney(price.total) }} {{ price.currency_symbol || '₽' }}</strong></span>
                 <span v-if="price.missing_prices" class="missing"> · без цены: {{ price.missing_prices }}</span>
+              </p>
+              <p v-if="priceCalculationId" class="hint">
+                КП будет сформировано по сохранённому расчёту #{{ priceCalculationId }}.
+                <button class="btn-secondary btn-small" @click="priceCalculationId = null">Сбросить</button>
               </p>
               <button class="btn-primary" :disabled="quotationLoading" @click="downloadQuotation">
                 {{ quotationLoading ? 'Формирование...' : '📄 Сформировать КП (.docx)' }}
@@ -419,10 +402,11 @@ import DOMPurify from 'dompurify'
 import ClimateFilter from '@/shared/components/ClimateFilter.vue'
 import ExdFilter from '@/shared/components/ExdFilter.vue'
 import EngineerProductCard from '@/shared/components/catalog/EngineerProductCard.vue'
+import PriceCalculationPanel from '@/apps/assemblies/components/PriceCalculationPanel.vue'
 
 export default {
   name: 'ComplexSelectionPage',
-  components: { ClimateFilter, ExdFilter, EngineerProductCard },
+  components: { ClimateFilter, ExdFilter, EngineerProductCard, PriceCalculationPanel },
   data() {
     return {
       equipmentTypes: [],
@@ -466,6 +450,7 @@ export default {
       price: null,
       priceLoading: false,
       priceError: '',
+      priceCalculationId: null,
       quotationLoading: false,
       quotationError: '',
       quotationDone: false,
@@ -666,6 +651,7 @@ export default {
       this.complianceError = ''
       this.price = null
       this.priceError = ''
+      this.priceCalculationId = null
       this.quotationError = ''
       this.quotationDone = false
       try {
@@ -693,7 +679,8 @@ export default {
         this.assembly = data
         this._syncSelectedComponent()
         if (this.activeTab === 'compliance') this.loadCompliance()
-        else if (this.activeTab === 'price' || this.activeTab === 'quotation') this.loadPrice()
+        else if (this.activeTab === 'quotation') this.loadPrice()
+        else if (this.activeTab === 'price' && this.$refs.pricePanel) this.$refs.pricePanel.reload()
       } catch (e) { console.warn('Refresh failed', e) }
     },
 
@@ -809,6 +796,7 @@ export default {
       this.complianceError = ''
       this.price = null
       this.priceError = ''
+      this.priceCalculationId = null
       this.quotationError = ''
       this.quotationDone = false
     },
@@ -1277,7 +1265,7 @@ export default {
       this.activeTab = tab
       if (!this.assembly) return
       if (tab === 'compliance') this.loadCompliance()
-      else if (tab === 'price' || tab === 'quotation') this.loadPrice()
+      else if (tab === 'quotation') this.loadPrice()
     },
 
     async loadCompliance() {
@@ -1294,12 +1282,18 @@ export default {
       }
     },
 
+    onPriceCalculationChange(calcId) {
+      this.priceCalculationId = calcId
+    },
+
     async loadPrice() {
       if (!this.assembly) return
       this.priceLoading = true
       this.priceError = ''
       try {
-        const { data } = await assembliesApi.price(this.assembly.id)
+        const params = {}
+        if (this.priceCalculationId) params.calculation_id = this.priceCalculationId
+        const { data } = await assembliesApi.price(this.assembly.id, params)
         this.price = data
       } catch (e) {
         this.priceError = e.displayMessage || e.response?.data?.error || 'Ошибка расчёта цены'
@@ -1314,7 +1308,9 @@ export default {
       this.quotationError = ''
       this.quotationDone = false
       try {
-        const r = await assembliesApi.quotation(this.assembly.id)
+        const params = {}
+        if (this.priceCalculationId) params.calculation_id = this.priceCalculationId
+        const r = await assembliesApi.quotation(this.assembly.id, params)
         const url = URL.createObjectURL(r.data)
         const a = document.createElement('a')
         a.href = url

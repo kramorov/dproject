@@ -19,7 +19,8 @@ GET /api/admin/prices/snapshot/ — срез последних цен.
 
 Логика:
     Для каждого идентификатора (object_id или code) находит последнюю
-    по price_date запись PriceHistory не старше as_of_date.
+    по price_date запись PriceHistory не старше as_of_date; если на эту дату
+    есть несколько валют — приоритет у RUB (см. PriceHistory._priority_current_queryset).
     Возвращает словарь {key: price_data | null}.
 """
 from rest_framework.views import APIView
@@ -80,7 +81,7 @@ class PriceSnapshotView(APIView):
 
             snapshots = {}
             for obj_id in object_ids:
-                entry = qs.filter(object_id=obj_id).order_by('-price_date', '-id').first()
+                entry = self._latest(qs.filter(object_id=obj_id))
                 snapshots[str(obj_id)] = self._format_entry(entry) if entry else None
 
             return Response({
@@ -101,7 +102,7 @@ class PriceSnapshotView(APIView):
 
         snapshots = {}
         for code in codes:
-            entry = qs.filter(code=code).order_by('-price_date', '-id').first()
+            entry = self._latest(qs.filter(code=code))
             snapshots[code] = self._format_entry(entry) if entry else None
 
         return Response({
@@ -113,6 +114,12 @@ class PriceSnapshotView(APIView):
         })
 
     # ── Форматирование ──
+
+    def _latest(self, qs):
+        """Последняя запись среза: сначала свежесть, затем приоритет RUB."""
+        return (PriceHistory._priority_current_queryset(qs)
+                .order_by('-price_date', '_rub_priority', '-id')
+                .first())
 
     def _format_entry(self, entry):
         """Форматирует одну запись PriceHistory для ответа."""

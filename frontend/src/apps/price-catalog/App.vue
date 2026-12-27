@@ -3,7 +3,8 @@
     <h1>💰 Цены</h1>
     <div class="tabs">
       <button :class="{act:tab==='catalog'}" @click="tab='catalog'">Каталог цен</button>
-      <button :class="{act:tab==='docs'}" @click="tab='docs'">Установка цен</button>
+      <button :class="{act:tab==='docs'}" @click="tab='docs'">Документы цен</button>
+      <button :class="{act:tab==='complex'}" @click="tab='complex'">Установка цен</button>
       <button :class="{act:tab==='ea'}" @click="tab='ea'">Конфигуратор цен ЭП</button>
     </div>
 
@@ -20,6 +21,22 @@
         @close="selectedDocId = null; docVersion++"
         @changed="docVersion++"
         :key="selectedDocId + '-' + docVersion"
+      />
+    </div>
+
+    <div v-if="tab==='complex'">
+      <ComplexDocumentJournal
+        v-if="!complexDocId"
+        :key="'cdj-' + docVersion"
+        @open="complexDocId = $event"
+      />
+      <ComplexPriceDocumentEditor
+        v-else
+        :doc-id="complexDocId"
+        :key="'cd-' + complexDocId"
+        @close="closeComplexDoc"
+        @changed="docVersion++"
+        @deleted="closeComplexDoc"
       />
     </div>
 
@@ -45,12 +62,20 @@ import DocumentJournal from './components/DocumentJournal.vue'
 import DocumentCard from './components/DocumentCard.vue'
 import EaPriceJournal from './components/EaPriceJournal.vue'
 import EaPriceCard from './components/EaPriceCard.vue'
+import ComplexDocumentJournal from './components/ComplexDocumentJournal.vue'
+import ComplexPriceDocumentEditor from '@/apps/assemblies/components/ComplexPriceDocumentEditor.vue'
 import priceApi from './api'
 
 const tab = ref('catalog')
 const selectedDocId = ref(null)
+const complexDocId = ref(null)
 const eaDoc = ref({})
 const docVersion = ref(0)
+
+function closeComplexDoc() {
+  complexDocId.value = null
+  docVersion.value++
+}
 
 const opts = reactive({ varieties: [], currencies: [], equipmentTypes: [], brands: [] })
 const contentTypes = ref([])

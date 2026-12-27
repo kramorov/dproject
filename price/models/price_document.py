@@ -80,15 +80,27 @@ class PriceDocument(AbstractDocument):
         if self.status == self.Status.POSTED:
             return
 
+        doc_date = self.document_date
         for item in self.items.filter(is_active=True).select_related('sku'):
             if not item.sku:
                 continue
 
-            PriceHistory.objects.filter(
+            # Деактивируем только прошлую цену в той же валюте: у SKU может быть
+            # несколько актуальных валют (например, RUB и USD после калькулятора).
+            current_qs = PriceHistory.objects.filter(
                 sku=item.sku,
                 price_variety=item.price_variety,
+                currency=item.currency,
                 is_current=True,
-            ).update(is_current=False)
+                is_active=True,
+            )
+            # Документ задним числом не должен перекрывать более свежую цену.
+            has_newer = bool(
+                doc_date and current_qs.filter(price_date__gt=doc_date).exists()
+            )
+            make_current = not has_newer
+            if make_current:
+                current_qs.update(is_current=False)
 
             PriceHistory.objects.create(
                 sku=item.sku,
@@ -99,7 +111,7 @@ class PriceDocument(AbstractDocument):
                 price=item.price,
                 price_date=self.document_date,
                 source_document=self,
-                is_current=True,
+                is_current=make_current,
             )
 
         self.status = self.Status.POSTED
@@ -114,19 +126,28 @@ class PriceDocument(AbstractDocument):
         affected = list(
             PriceHistory.objects
             .filter(source_document=self)
-            .values('sku_id', 'price_variety_id')
+            .values('sku_id', 'price_variety_id', 'currency_id')
+            .distinct()
         )
 
         PriceHistory.objects.filter(source_document=self).delete()
 
+        # Восстанавливаем последнюю активную запись отдельно по каждой валюте,
+        # но только если у комбинации нет другой действующей актуальной цены.
         for row in affected:
+            triple = {
+                'sku_id': row['sku_id'],
+                'price_variety_id': row['price_variety_id'],
+                'currency_id': row['currency_id'],
+            }
+            has_current = PriceHistory.objects.filter(
+                is_current=True, is_active=True, **triple,
+            ).exists()
+            if has_current:
+                continue
             last = (
                 PriceHistory.objects
-                .filter(
-                    sku_id=row['sku_id'],
-                    price_variety_id=row['price_variety_id'],
-                    is_active=True,
-                )
+                .filter(is_active=True, **triple)
                 .order_by('-price_date', '-id')
                 .first()
             )

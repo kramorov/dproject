@@ -19,7 +19,9 @@ class PriceHistory(StructuredDataMixin, models.Model):
     Запись цены товара.
 
     Одна запись = один товар × один вид цены × одна валюта.
-    is_current = True → актуальная цена (всегда одна на комбинацию).
+    is_current = True → актуальная цена (одна на комбинацию товар × вид × валюта).
+    При выборе «актуальной цены» без указания валюты приоритет у RUB,
+    затем — более свежая дата и больший id (см. `_priority_current_queryset`).
 
     Поля:
         content_type + object_id — GFK на любую модель товара
@@ -28,7 +30,8 @@ class PriceHistory(StructuredDataMixin, models.Model):
         price — значение
         price_date — дата фиксации
         source_document — из какого PriceDocument (аудит)
-        is_current — актуальная запись (True только у одной на товар+вид)
+        source_complex_document — из какого ComplexPriceDocument (аудит)
+        is_current — актуальная запись (одна на товар × вид цены × валюта)
     """
     # GFK — ссылка на товар (любая модель)
     content_type = models.ForeignKey(
@@ -87,8 +90,15 @@ class PriceHistory(StructuredDataMixin, models.Model):
         verbose_name=_("Документ-источник"),
         help_text=_("PriceDocument, из которого взята цена")
     )
+    source_complex_document = models.ForeignKey(
+        'price.ComplexPriceDocument', on_delete=models.SET_NULL,
+        blank=True, null=True,
+        related_name='history_records',
+        verbose_name=_("Комплексный документ-источник"),
+        help_text=_("ComplexPriceDocument, из которого взята цена")
+    )
 
-    # Только одна актуальная цена на товар+вид
+    # Одна актуальная цена на товар × вид цены × валюту
     is_current = models.BooleanField(
         default=True,
         verbose_name=_("Актуальная"),
@@ -148,6 +158,17 @@ class PriceHistory(StructuredDataMixin, models.Model):
         super().save(*args, **kwargs)
 
     @classmethod
+    def _priority_current_queryset(cls, qs):
+        """Детерминированный порядок актуальных цен: RUB в приоритете, затем свежесть."""
+        return qs.annotate(
+            _rub_priority=models.Case(
+                models.When(currency__code='RUB', then=models.Value(0)),
+                default=models.Value(1),
+                output_field=models.IntegerField(),
+            )
+        ).order_by('_rub_priority', '-price_date', '-id')
+
+    @classmethod
     def get_current_price(cls, instance, price_variety):
         """
         Получить актуальную цену для товара и вида цены (через GFK).
@@ -160,18 +181,21 @@ class PriceHistory(StructuredDataMixin, models.Model):
             PriceHistory или None
         """
         ct = ContentType.objects.get_for_model(instance)
-        return cls.objects.filter(
+        qs = cls.objects.filter(
             content_type=ct,
             object_id=instance.pk,
             price_variety=price_variety,
             is_current=True,
             is_active=True,
-        ).first()
+        )
+        return cls._priority_current_queryset(qs).first()
 
     @classmethod
     def get_current_price_by_sku(cls, sku, price_variety):
         """
         Получить актуальную цену для позиции номенклатуры и вида цены.
+
+        Если актуальных цен несколько валют — приоритет у RUB.
 
         Args:
             sku — экземпляр SKU или sku_id
@@ -181,9 +205,10 @@ class PriceHistory(StructuredDataMixin, models.Model):
             PriceHistory или None
         """
         sku_id = sku.pk if hasattr(sku, 'pk') else sku
-        return cls.objects.filter(
+        qs = cls.objects.filter(
             sku_id=sku_id,
             price_variety=price_variety,
             is_current=True,
             is_active=True,
-        ).first()
+        )
+        return cls._priority_current_queryset(qs).first()

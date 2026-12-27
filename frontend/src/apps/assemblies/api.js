@@ -14,10 +14,23 @@ export default {
   fixate(id, data = {}) { return api.post(`${B}/${id}/fixate/`, data) },
   bom(id) { return api.get(`${B}/${id}/bom/`) },
   compliance(id) { return api.get(`${B}/${id}/compliance/`) },
-  price(id) { return api.get(`${B}/${id}/price/`) },
+  price(id, params = {}) { return api.get(`${B}/${id}/price/`, { params }) },
+  savePriceCalculation(id, data) { return api.post(`${B}/${id}/price-calculations/`, data) },
+  deletePriceCalculation(id, data) { return api.delete(`${B}/${id}/price-calculations/`, { data }) },
+  applyPrices(id, data) { return api.post(`${B}/${id}/price/apply/`, data) },
+  priceDocument(id, data) { return api.post(`${B}/${id}/price-document/`, data) },
+  complexDocuments(params = {}) { return api.get('/admin/prices/complex-documents/', { params }) },
+  complexDocument(id) { return api.get(`/admin/prices/complex-documents/${id}/`) },
+  saveComplexDocument(id, data) { return api.put(`/admin/prices/complex-documents/${id}/`, data) },
+  postComplexDocument(id, data = {}) { return api.post(`/admin/prices/complex-documents/${id}/post/`, data) },
+  unpostComplexDocument(id) { return api.post(`/admin/prices/complex-documents/${id}/unpost/`) },
+  complexSkuSearch(q) { return api.get('/admin/prices/complex-documents/sku-search/', { params: { q } }) },
   toCart(id, data = {}) { return api.post(`${B}/${id}/to-cart/`, data) },
-  quotation(id) { return api.get(`${B}/${id}/quotation/`, { responseType: 'blob' }) },
-  quotationUrl(id) { return `${B}/${id}/quotation/` },
+  quotation(id, params = {}) { return api.get(`${B}/${id}/quotation/`, { responseType: 'blob', params }) },
+  quotationUrl(id, params = {}) {
+    const qs = new URLSearchParams(params || {}).toString()
+    return `${B}/${id}/quotation/${qs ? `?${qs}` : ''}`
+  },
 
   // Компоненты
   updateComponent(id, data) { return api.patch(`/configurator/components/${id}/requirements/`, data) },

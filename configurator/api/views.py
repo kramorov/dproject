@@ -25,6 +25,7 @@ API endpoints для Configurator.
 from rest_framework.views import APIView
 from rest_framework.response import Response
 from rest_framework.permissions import AllowAny
+from django.http import HttpResponse
 from rest_framework import status
 from django.db import models
 from django.shortcuts import get_object_or_404
@@ -56,7 +57,11 @@ from assemblies.services import (
     delete_assemblies,
 )
 from configurator.services.compliance import build_assembly_compliance
-from assemblies.services.price import build_assembly_price
+from assemblies.services.price import (
+    apply_prices_to_db,
+    build_assembly_price,
+    save_price_calculation,
+)
 from assemblies.services.goods import iter_assembly_lines
 from configurator.api.serializers import (
     AssemblyRequirementsSerializer,
@@ -72,6 +77,16 @@ def _resolve_requirement_version(requirement_version_id):
         return None
     from client_requests.models import ClientRequestItem
     return get_object_or_404(ClientRequestItem, pk=requirement_version_id)
+
+
+def _int_param(value):
+    """Целочисленный id из query/тела; None для пустого, ValueError для мусора."""
+    if value in (None, ''):
+        return None
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        raise ValueError(f'Некорректный идентификатор: {value!r}')
 
 
 
@@ -218,13 +233,141 @@ class AssemblyComplianceView(APIView):
 
 
 class AssemblyPriceView(APIView):
-    """GET /api/configurator/assemblies/{id}/price/ — расчёт цены сборки."""
+    """GET /api/configurator/assemblies/{id}/price/ — расчёт цены сборки.
+
+    Query params (все опциональны):
+      calculation_id — отдать сохранённый расчёт (снимок);
+      currency_id — валюта КП для свежего расчёта;
+      price_variety_id — вид цены для свежего расчёта.
+    """
 
     permission_classes = [AllowAny]
 
     def get(self, request, pk):
         assembly = get_object_or_404(AssemblyRequirements, pk=pk)
-        return Response(build_assembly_price(assembly))
+
+        try:
+            calc_id = _int_param(request.query_params.get('calculation_id'))
+            currency_id = _int_param(request.query_params.get('currency_id'))
+            variety_id = _int_param(request.query_params.get('price_variety_id'))
+        except ValueError as exc:
+            return Response({'error': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+
+        calculation = None
+        if calc_id is not None:
+            from assemblies.models import PriceCalculation
+            calculation = get_object_or_404(PriceCalculation, pk=calc_id, assembly=assembly)
+
+        currency = None
+        if currency_id is not None:
+            from price.models import Currency
+            currency = Currency.objects.filter(pk=currency_id).first()
+
+        price_variety = None
+        if variety_id is not None:
+            from price.models import PriceVariety
+            price_variety = PriceVariety.objects.filter(pk=variety_id).first()
+
+        return Response(build_assembly_price(
+            assembly,
+            calculation=calculation,
+            currency=currency,
+            price_variety=price_variety,
+        ))
+
+
+class AssemblyPriceCalculationView(APIView):
+    """POST/DELETE /api/configurator/assemblies/{id}/price-calculations/
+
+    POST — сохранить расчёт цены (снимок строк) или обновить существующий
+    (по calculation_id в теле); DELETE — удалить по calculation_id в теле/query.
+    """
+
+    permission_classes = [SystemObjectPermission]
+    required_object = 'configurator.rules'
+    required_action = 'edit'
+
+    def post(self, request, pk):
+        assembly = get_object_or_404(AssemblyRequirements, pk=pk)
+        try:
+            calc = save_price_calculation(assembly, request.data, user=request.user)
+        except ValueError as exc:
+            return Response({'error': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+        return Response(
+            build_assembly_price(assembly, calculation=calc),
+            status=status.HTTP_201_CREATED,
+        )
+
+    def delete(self, request, pk):
+        from assemblies.models import PriceCalculation
+
+        assembly = get_object_or_404(AssemblyRequirements, pk=pk)
+        raw_calc_id = request.data.get('calculation_id') or request.query_params.get('calculation_id')
+        try:
+            calc_id = _int_param(raw_calc_id)
+        except ValueError as exc:
+            return Response({'error': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+        if calc_id is None:
+            return Response(
+                {'error': 'calculation_id is required'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        calc = PriceCalculation.objects.filter(pk=calc_id, assembly=assembly).first()
+        if calc is None:
+            return Response({'error': 'Расчёт не найден'}, status=status.HTTP_404_NOT_FOUND)
+        calc.delete()
+        return Response({'deleted': True})
+
+
+class AssemblyPriceApplyView(APIView):
+    """POST /api/configurator/assemblies/{id}/price/apply/ — записать цены в БД.
+
+    Тело: currency_id, items[{sku_id, price_no_discount, supplier_price,
+    supplier_currency_id, markup_pct}], retail_variety_id, cost_variety_id.
+    Себестоимость пишется в валюте поставщика, розничная цена («Цена без
+    скидки») — в валюте КП и в рублях по курсу ЦБ.
+    Право — ``admin.prices`` (домен цен), не только configurator.rules.
+    """
+
+    permission_classes = [SystemObjectPermission]
+    required_object = 'admin.prices'
+    required_action = 'edit'
+
+    def post(self, request, pk):
+        assembly = get_object_or_404(AssemblyRequirements, pk=pk)
+        try:
+            result = apply_prices_to_db(assembly, request.data)
+        except ValueError as exc:
+            return Response({'error': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+        return Response(result)
+
+
+class AssemblyPriceDocumentView(APIView):
+    """POST /api/configurator/assemblies/{id}/price-document/ — сформировать
+    черновик комплексного документа установки цен из расчёта цены сборки.
+
+    Тело — текущее состояние таблицы «Расчет цены» (currency_id,
+    price_variety_id, calculation_id, name, items[{sku_id, price_no_discount,
+    supplier_price, supplier_currency_id}]). Возвращает документ в формате
+    редактора (serialize_document).
+    """
+
+    permission_classes = [SystemObjectPermission]
+    required_object = 'admin.prices'
+    required_action = 'edit'
+
+    def post(self, request, pk):
+        from price.services.complex_document import (
+            build_document_from_assembly,
+            serialize_document,
+        )
+
+        assembly = get_object_or_404(AssemblyRequirements, pk=pk)
+        try:
+            doc = build_document_from_assembly(assembly, request.data, user=request.user)
+        except ValueError as exc:
+            return Response({'error': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+        return Response(serialize_document(doc), status=status.HTTP_201_CREATED)
 
 
 class AssemblyExpandView(APIView):
@@ -380,10 +523,23 @@ class AssemblyQuotationView(APIView):
         assembly = get_object_or_404(AssemblyRequirements, pk=pk)
 
         from commercial.services.assembly_quotation import build_assembly_quotation
-        docx_bytes = build_assembly_quotation(assembly)
+
+        calculation = None
+        raw_calc_id = request.query_params.get('calculation_id')
+        if raw_calc_id:
+            try:
+                calc_id = _int_param(raw_calc_id)
+            except ValueError as exc:
+                return Response({'error': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+            from assemblies.models import PriceCalculation
+            calculation = get_object_or_404(
+                PriceCalculation, pk=calc_id, assembly=assembly,
+            )
+
+        docx_bytes = build_assembly_quotation(assembly, calculation=calculation)
 
         filename = f'Assembly_{assembly.id}_quotation.docx'
-        response = Response(
+        response = HttpResponse(
             docx_bytes,
             content_type=(
                 'application/vnd.openxmlformats-officedocument'

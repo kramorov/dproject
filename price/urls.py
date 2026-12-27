@@ -6,6 +6,10 @@ from price.views.document_detail import (
     PriceDocumentExportView, PriceDocumentImportView,
 )
 from price.views.document_journal import PriceDocumentListView
+from price.views.complex_document import (
+    ComplexPriceDocumentListView, ComplexPriceDocumentDetailView,
+    ComplexPriceDocumentPostView, ComplexPriceSkuSearchView,
+)
 from price.views.price_catalog import PriceCatalogView
 from price.views.price_filters import PriceFilterOptionsView
 from price.views.price_snapshot import PriceSnapshotView
@@ -38,6 +42,13 @@ urlpatterns_admin = [
     path('documents/<int:doc_id>/items/', PriceDocumentItemView.as_view(), name='price_document_items'),
     path('documents/<int:pk>/export/', PriceDocumentExportView.as_view(), name='price_document_export'),
     path('documents/<int:pk>/import/', PriceDocumentImportView.as_view(), name='price_document_import'),
+
+    # Комплексные документы установки цен
+    path('complex-documents/', ComplexPriceDocumentListView.as_view(), name='price_complex_document_list'),
+    path('complex-documents/sku-search/', ComplexPriceSkuSearchView.as_view(), name='price_complex_document_sku_search'),
+    path('complex-documents/<int:pk>/', ComplexPriceDocumentDetailView.as_view(), name='price_complex_document_detail'),
+    path('complex-documents/<int:pk>/post/', ComplexPriceDocumentPostView.as_view(), {'action': 'post'}, name='price_complex_document_post'),
+    path('complex-documents/<int:pk>/unpost/', ComplexPriceDocumentPostView.as_view(), {'action': 'unpost'}, name='price_complex_document_unpost'),
 ]
 
 urlpatterns = urlpatterns_admin  # совместимость с include('price.urls')

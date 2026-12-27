@@ -165,8 +165,21 @@ POST   /api/configurator/assemblies/bulk-delete/   # {ids:[...]} (право con
 POST   /api/configurator/assemblies/{id}/expand/
 GET    /api/configurator/assemblies/{id}/bom/
 GET    /api/configurator/assemblies/{id}/compliance/  # анализ соответствия
-GET    /api/configurator/assemblies/{id}/price/       # расчёт цены
-GET    /api/configurator/assemblies/{id}/quotation/   # КП (.docx)
+GET    /api/configurator/assemblies/{id}/price/       # расчёт цены (query: calculation_id, currency_id, price_variety_id)
+POST   /api/configurator/assemblies/{id}/price-calculations/  # сохранить расчёт цены
+DELETE /api/configurator/assemblies/{id}/price-calculations/  # удалить сохранённый расчёт
+POST   /api/configurator/assemblies/{id}/price/apply/  # записать цены в PriceHistory (право admin.prices)
+POST   /api/configurator/assemblies/{id}/price-document/  # сформировать ComplexPriceDocument из расчёта
+GET    /api/configurator/assemblies/{id}/quotation/   # КП (.docx; query: calculation_id)
+
+# Админка цен (price): комплексные документы установки цен
+GET    /api/admin/prices/complex-documents/            # список (assembly_id, status, search, limit, offset)
+GET    /api/admin/prices/complex-documents/{id}/       # детали (шапка + строки + справочники)
+PUT    /api/admin/prices/complex-documents/{id}/       # «Записать» (только черновик)
+DELETE /api/admin/prices/complex-documents/{id}/       # мягкое удаление
+POST   /api/admin/prices/complex-documents/{id}/post/   # «Провести» (сохранить и провести)
+POST   /api/admin/prices/complex-documents/{id}/unpost/ # отменить проведение
+GET    /api/admin/prices/complex-documents/sku-search/?q=  # поиск SKU для строк
 
 GET    /api/configurator/components/{id}/
 PATCH  /api/configurator/components/{id}/requirements/
@@ -216,6 +229,14 @@ GET    /api/configurator/admin/equipment-type-parameters/schema/?equipment_type=
   (`score_candidate`, `rank_items`, `rank_model_items` — «минимальное отклонение»;
   `filter_by_requirements` добавляет `match_penalty`/`match_fit`); PA-рейтинг
   `torque_score_sr`/`torque_score_da` перенесён сюда, `TorqueSelectorService` делегирует
-- ✅ «Расчет цены»: `GET /assemblies/{id}/price/` (`assemblies/services/price.py`)
+- ✅ «Расчет цены»: `GET /assemblies/{id}/price/` (`assemblies/services/price.py`) —
+  все выбранные позиции, редактируемые кол-во / цена без скидки / скидка-наценка
+  (2+3 знака), валюта КП и вид цены, калькулятор поставщика, сохранение расчётов
+  (`PriceCalculation`, `POST/DELETE .../price-calculations/`), запись цен в БД
+  (`POST .../price/apply/`)
+- ✅ Документ установки цен: `ComplexPriceDocument` (SKU × тип цены × валюта,
+  «Записать»/«Провести»/«Отменить проведение»/«Удалить», привязка к сборке SET_NULL),
+  API `/api/admin/prices/complex-documents/`, вкладка «Установка цен» в админке цен;
+  `PriceHistory.is_current` — одна актуальная цена на товар × вид цены × валюта
 - ✅ вкладки окна `/selector/complex/{id}`: «Сборка», «Анализ соответствия»,
   «Расчет цены», «Формирование КП»

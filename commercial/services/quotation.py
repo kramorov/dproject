@@ -18,6 +18,16 @@ TEMPLATE_PATH = Path(__file__).resolve().parent.parent / 'templates' / 'quotatio
 TABLE_HEADERS = ['№ подпункта', 'Артикул', 'Описание', 'Количество', 'Цена, руб', 'Сумма, руб']
 
 
+def _fmt_pct(value):
+    """Скидка/наценка: до 3 знаков после запятой, без лишних нулей."""
+    try:
+        value = Decimal(str(value))
+    except (InvalidOperation, TypeError, ValueError):
+        return '0'
+    text = f'{value:.3f}'.rstrip('0').rstrip('.')
+    return text if text not in ('', '-0') else '0'
+
+
 def _fmt_money(value):
     """1250.5 -> '1 250,50'."""
     try:
@@ -151,11 +161,14 @@ def build_context(cart):
 def _append_table(doc, context):
     doc.add_paragraph()
 
-    table = doc.add_table(rows=1, cols=len(TABLE_HEADERS))
+    headers = context.get('table_headers') or TABLE_HEADERS
+    extended = bool(context.get('extended_table'))
+
+    table = doc.add_table(rows=1, cols=len(headers))
     table.style = 'Table Grid'
 
     hdr = table.rows[0].cells
-    for i, text in enumerate(TABLE_HEADERS):
+    for i, text in enumerate(headers):
         hdr[i].text = text
         for run in hdr[i].paragraphs[0].runs:
             run.bold = True
@@ -166,18 +179,25 @@ def _append_table(doc, context):
         row[1].text = item['article']
         row[2].text = item['description']
         row[3].text = str(item['qty'])
-        row[4].text = item['price']
-        row[5].text = item['sum']
+        if extended:
+            row[4].text = item.get('price_no_discount', '')
+            row[5].text = item.get('discount_pct', '')
+            row[6].text = item['price']
+            row[7].text = item['sum']
+        else:
+            row[4].text = item['price']
+            row[5].text = item['sum']
 
     # Строка «Итого»
+    last_idx = len(headers) - 1
     row = table.add_row().cells
     merged = row[0]
-    for c in row[1:5]:
+    for c in row[1:last_idx]:
         merged = merged.merge(c)
     merged.text = 'Итого'
     merged.paragraphs[0].runs[0].bold = True
 
-    total_cell = table.rows[-1].cells[5]
+    total_cell = table.rows[-1].cells[last_idx]
     total_cell.text = context['total']
     total_cell.paragraphs[0].runs[0].bold = True
 

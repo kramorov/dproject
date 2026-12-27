@@ -20,6 +20,15 @@ export default {
   unapplyDocument(id) { return api.post(`${B}/documents/${id}/unapply/`) },
   repricesDocument(id, data = {}) { return api.post(`${B}/documents/${id}/reprices/`, data) },
 
+  // Комплексные документы установки цен (SKU × тип цены × валюта)
+  complexDocuments(params = {}) { return api.get(`${B}/complex-documents/`, { params }) },
+  complexDocument(id) { return api.get(`${B}/complex-documents/${id}/`) },
+  saveComplexDocument(id, data) { return api.put(`${B}/complex-documents/${id}/`, data) },
+  postComplexDocument(id, data = {}) { return api.post(`${B}/complex-documents/${id}/post/`, data) },
+  unpostComplexDocument(id) { return api.post(`${B}/complex-documents/${id}/unpost/`) },
+  deleteComplexDocument(id) { return api.delete(`${B}/complex-documents/${id}/`) },
+  complexSkuSearch(q) { return api.get(`${B}/complex-documents/sku-search/`, { params: { q } }) },
+
   // Строки документа
   getItems(docId) { return api.get(`${B}/documents/${docId}/items/`) },
   addItem(docId, data) { return api.post(`${B}/documents/${docId}/items/`, data) },

@@ -37,7 +37,30 @@
 
 **Анализ соответствия** (2026-12-23): `configurator/services/compliance.py` — по каждому активному компоненту таблица «Требование / Откуда пришло / Значение в фильтре / Значение выбранного параметра / Оценка». Оценка: exact/compatible/mismatch по типам фильтров (`ip_rank`, `exd_compatible` с `*_exact`, `thread/function_compatible`, directional), материалы — по эвристической шкале `MATERIAL_RANKS` со справочником из `fd.source_model`. PA-ветка — отдельная схема параметров и `PneumaticActuatorCatalogItem`.
 
-**Расчет цены** (2026-12-23): `assemblies/services/price.py::build_assembly_price` — строки `assembly_lines` + `_resolve_sku_price`, итог и `missing_prices`.
+**Расчет цены** (2026-12-27): `assemblies/services/price.py::build_assembly_price` —
+все выбранные позиции сборки попадают в таблицу (даже без цены в БД — `missing_prices`
+только считает), редактируемые «Кол-во», «Цена без скидки» (в валюте КП), «Скидка/наценка»
+(2 целых + 3 дробных знака; «+» — скидка, «−» — наценка), расчётные «Цена» и «Сумма»,
+итог; валюта КП и вид цены. Калькулятор поставщика: цена поставщика в валюте поставщика →
+RUB по курсу ЦБ → наценка → валюта КП (`compute_price_no_discount`). Сохранение снимка
+расчёта — `save_price_calculation` (`assemblies.PriceCalculation` + `PriceCalculationItem`,
+миграция `assemblies/0010_price_calculation`).
+
+**Документ установки цен** (2026-12-27): из вкладки «Расчет цены» кнопкой
+«Сформировать документ установки цен» создаётся `ComplexPriceDocument`
+(`price/models/complex_price_document.py`, `NUMERATOR_PREFIX='ЦЕНА-К'`; строки
+`ComplexPriceDocumentItem`: `sku` × `price_variety` × `currency` × `price`, сортировка
+SKU → тип цены → валюта; уникальность тройки в документе — constraint
+`complex_price_item_uniq`, миграции `price/0015`, `price/0016`). Документ привязан
+к сборке и расчёту (`SET_NULL` — при удалении сборки документ сохраняется, ссылка
+очищается). «Записать» — сохранить черновик без проведения; «Провести» — строки
+становятся записями `PriceHistory` с датой документа (актуальной — только если
+дата не старше уже действующей цены той же тройки; иначе пишется в историю
+с `is_current=False`); «Отменить проведение» — удалить записи документа и
+восстановить прошлые актуальные цены; «Удалить» — мягкое удаление. Старый
+`PriceDocument` исправлен аналогично: деактивация `is_current` по тройке
+sku × вид цены × валюта, та же семантика дат. Сервис — `price/services/complex_document.py`,
+API — `price/views/complex_document.py`; фронт — вкладка «Установка цен» в админке цен.
 
 Что из прежнего плана **ещё не сделано** — см. раздел «Осталось».
 

@@ -927,3 +927,245 @@ runtests.py 57 OK, manage.py check OK,
 - Вариант B с оглядкой на C; пневмоприводы — только перенос в `matching` без
   изменения логики; для остальных «чем ближе к требованию, тем выше».
 - `db.sqlite3` и `.playwright-mcp/*` не коммитились; коммит — пользователь.
+
+---
+
+# SESSION — 2026-12-27 (расчёт цены сборки: скидки, валюта, калькулятор, сохранение)
+
+Страница `/selector/complex/549`, вкладка «💰 Расчет цены».
+
+## Сделано
+
+### Модели и миграция
+- `assemblies/models/price_calculation.py`: `PriceCalculation` (сборка, имя, валюта КП,
+  вид цены, `rates_date`, снимок курсов `exchange_rates` JSON, автор, даты) и
+  `PriceCalculationItem` (строка: sku, code, name, path, quantity, base_price_rub,
+  price_no_discount, discount_pct Decimal(5,3), price, sum, supplier_price,
+  supplier_currency, markup_pct Decimal(6,3)).
+- `assemblies/migrations/0010_price_calculation.py` — применена к локальной `db.sqlite3`.
+- `assemblies/models/__init__.py` — экспорт новых моделей.
+
+### Сервис `assemblies/services/price.py`
+- `build_assembly_price(assembly, calculation=None, currency=None, price_variety=None)`:
+  все выбранные позиции сборки попадают в таблицу (даже без цены в БД; `missing_prices`
+  только считает такие строки, но не исключает их);
+  `price_no_discount` — цена из `PriceHistory` выбранного вида цены, приведённая к валюте КП
+  по `ExchangeRate` (`convert_amount`, курс за 1 единицу к RUB); `discount_pct` 2+3 знака
+  (макс 99.999, положительное — скидка, отрицательное — наценка);
+  `price = price_no_discount × (1 − discount_pct/100)`; `sum = price × quantity`.
+- `save_price_calculation(assembly, data, user)` — создать/обновить снимок расчёта
+  (items пересоздаются); валидация валюты/вида/SKU/валюты поставщика.
+- `compute_price_no_discount(supplier_price, supplier_currency, target_currency, markup, rates)`
+  — цепочка калькулятора: валюта поставщика → RUB → наценка → валюта КП.
+- `apply_prices_to_db(assembly, data)` — запись в `PriceHistory`: себестоимость
+  (вид «Закупочная с НДС» по умолчанию, `sc-with-vat`) в валюте поставщика; розничная
+  («Розничная с НДС», `rrp-with-vat`) в валюте КП и (если валюта ≠ RUB) в рублях по курсу.
+  Запись — `write_current_price` с деактивацией `is_current` по (sku, вид цены, валюта).
+
+### API `configurator`
+- `GET /api/configurator/assemblies/{id}/price/` — query `calculation_id`,
+  `currency_id`, `price_variety_id`; `AllowAny`.
+- `POST/DELETE /api/configurator/assemblies/{id}/price-calculations/` — сохранить/удалить
+  расчёт; `SystemObjectPermission` (`configurator.rules`, `edit`).
+- `POST /api/configurator/assemblies/{id}/price/apply/` — записать цены в БД;
+  `SystemObjectPermission` (`admin.prices`, `edit`; у `administrators` право `manage`).
+- `GET /api/configurator/assemblies/{id}/quotation/` — `calculation_id` в query;
+  исправлена отдача `.docx` (`HttpResponse` вместо DRF `Response`, ранее падало 500
+  на JSON-сериализации байтов); нечисловой `calculation_id` → 400, чужой/несуществующий
+  расчёт → 404.
+
+### КП
+- `commercial/services/assembly_quotation.py::build_assembly_quotation(assembly, calculation=None)`
+  — строится по `build_assembly_price` (все позиции, скидка, валюта), 8 колонок:
+  № / Артикул / Описание / Кол-во / Цена без скидки / Скидка/наценка, % / Цена / Сумма.
+- `commercial/services/quotation.py`: `_fmt_pct`, `_append_table` поддерживает
+  `table_headers`/`extended_table` (для корзины — прежние 6 колонок и «Итого»).
+
+### Фронт
+- `frontend/src/apps/assemblies/components/PriceCalculationPanel.vue` (новый, `<script setup>`):
+  селекторы «Валюта КП» и «Вид цены», список сохранённых расчётов, имя расчёта,
+  редактируемые колонки Кол-во / Цена без скидки / Скидка-наценка / Поставщик,
+  расчётные «Цена» и «Сумма», итог, «Сохранить расчёт», «Удалить», «Записать цены в БД»,
+  модалка-калькулятор (цена поставщика, валюта, наценка → цена без скидки в валюте КП).
+- `ComplexSelectionPage.vue`: вкладка «Расчет цены» рендерит панель; выбранный расчёт
+  (`priceCalculationId`) передаётся в формирование КП; убраны старые таблица/предупреждение.
+- `frontend/src/apps/assemblies/api.js`: `price(id, params)`, `savePriceCalculation`,
+  `deletePriceCalculation`, `applyPrices`, `quotation(id, params)`.
+
+## Проверено
+
+- `python manage.py check` — no issues.
+- `python configurator/tests/runtests.py` — 93 OK (добавлено 9 тестов расчёта цены).
+- `python assemblies/tests/runtests.py` — 27 OK.
+- `cd frontend; npm run build` — ✓ built.
+- Смоук API на копии БД (сборка 549): GET price 200 (4 позиции, missing 4),
+  POST расчёт 201 (total 7000), GET сохранённый 200, GET quotation 200 (.docx 38 КБ),
+  POST apply 200 (count 4), DELETE 200.
+
+## Правки по ревью 2026-12-27
+
+- `price/models/price_history.py`: `_priority_current_queryset` — детерминированный
+  выбор актуальной цены без валюты: сначала RUB, затем `-price_date`, `-id`.
+  `get_current_price`/`get_current_price_by_sku` используют его (раньше при двух
+  актуальных валютах результат зависел от порядка записей).
+- `assemblies/services/price.py`:
+  - `get_latest_rates` берёт самую свежую дату каждой валюты отдельно (валюта без
+    курса на общую max-дату больше не выпадает); `nominal` учитывается.
+  - `save_price_calculation`: нечисловой/несуществующий `calculation_id` → `ValueError`.
+  - `apply_prices_to_db`: валюта КП обязательна и валидна; переданные, но несуществующие
+    `retail_variety_id`/`cost_variety_id` → `ValueError`; SKU вне сборки пропускаются.
+- `configurator/api/views.py`: `_int_param` — нечисловые `calculation_id`/`currency_id`/
+  `price_variety_id` → 400 (было 500); apply — право `admin.prices/edit`;
+  quotation — 404 на чужой расчёт.
+- `PriceCalculationPanel.vue`: `roundHalfUp` (как Python ROUND_HALF_UP),
+  подтверждение потери несохранённых правок при смене валюты/вида цены и
+  сохранённого расчёта, `reload()`/`load()` через `defineExpose`,
+  обновление панели после `refreshAssembly` в `ComplexSelectionPage.vue`.
+- Тесты (`configurator/tests/test_compliance.py`, `PriceServiceTest`): приоритет RUB
+  при мультивалютной записи, валидация валюты/видов/SKU в `apply_prices_to_db`,
+  нечисловые id в `save_price_calculation` и API (400), курсы по каждой валюте,
+  `build_assembly_quotation` по сохранённому расчёту (8 колонок, скидка).
+
+## Проверено (после правок по ревью)
+
+- `python manage.py check` — no issues.
+- `python configurator/tests/runtests.py` — 99 OK (skipped=1), EXIT=0.
+- `python assemblies/tests/runtests.py` — 27 OK, EXIT=0.
+- `cd frontend; npm run build` — ✓ built, EXIT=0.
+
+---
+
+# SESSION — 2026-12-27 (часть 2: документ установки цен, комплексный документ)
+
+## Старый PriceDocument: учёт валюты
+- `price/models/price_document.py`:
+  - `register_changes()` деактивирует `is_current` по тройке (sku, вид цены,
+    **валюта**) — раньше без валюты, что гасило цены других валют;
+  - `unregister_changes()` восстанавливает `is_current` отдельно по каждой
+    валюте (группировка `affected` с `currency_id`).
+
+## Комплексный документ установки цен (новый)
+- `price/models/complex_price_document.py`: `ComplexPriceDocument(AbstractDocument)`
+  (`NUMERATOR_PREFIX='ЦЕНА-К'`; `assembly` SET_NULL related_name `price_documents`,
+  `calculation` SET_NULL, `default_price_variety/default_currency`,
+  `cost_price_variety/cost_currency`, `rates_date`, `exchange_rates` JSON) и
+  `ComplexPriceDocumentItem` (`document` items, `sku` PROTECT, `price_variety`,
+  `currency`, `price`, `comment`, `sorting_order`).
+- `price/models/price_history.py`: новый FK `source_complex_document` SET_NULL
+  (related_name `history_records`) — аудит и откат для нового документа.
+- Миграция `price/migrations/0015_complex_price_document.py` — **применена** к `db.sqlite3`.
+- `price/services/complex_document.py`:
+  - `build_document_from_assembly(assembly, data, user)` — из расчёта цены сборки:
+    розничная (вид цены + валюта КП) и RUB-дубль по курсу ЦБ для не-RUB валюты;
+    себестоимость (вид `sc-with-vat` по умолчанию) в валюте поставщика; дубли
+    схлопываются; сортировка SKU → тип цены → валюта; черновик с курсами;
+  - `save_document` («Записать», без PriceHistory), `post_document` («Провести»),
+    `unpost_document` (отмена, восстановление прошлых цен по валютам);
+  - `serialize_document` / `document_list`.
+- Проведение/отмена — методы `ComplexPriceDocument.register_changes/unregister_changes`
+  с учётом валюты (по тройке sku × вид × валюта).
+- API:
+  - `POST /api/configurator/assemblies/{id}/price-document/` — сформировать черновик
+    (`admin.prices/edit`);
+  - `GET/PUT/DELETE /api/admin/prices/complex-documents/<pk>/` — детали / «Записать» /
+    мягкое удаление; `POST .../post/`, `POST .../unpost/`; `GET .../complex-documents/?assembly_id=`;
+    `GET .../complex-documents/sku-search/?q=` — поиск SKU для добавления строк.
+- `price/views/price_snapshot.py`: `_latest()` использует
+  `PriceHistory._priority_current_queryset` (RUB в приоритете при двух валютах).
+- Фронт:
+  - новый `frontend/src/apps/assemblies/components/ComplexPriceDocumentEditor.vue`
+    (модалка: шапка, таблица SKU × тип цены × валюта, добавление/удаление строк,
+    «Записать», «Провести», «Отменить проведение»);
+  - `PriceCalculationPanel.vue`: кнопка «📄 Сформировать документ установки цен»
+    (вместо «Записать цены в БД»), список документов по сборке (чипы) и открытие
+    редактора; `api.js`: `priceDocument`, `complexDocuments`, `complexDocument`,
+    `saveComplexDocument`, `postComplexDocument`, `unpostComplexDocument`, `complexSkuSearch`.
+
+## Проверено (часть 2)
+- `python manage.py check` — no issues; `makemigrations --check --dry-run` — No changes detected.
+- `python configurator/tests/runtests.py` — **105 OK** (skipped=1), EXIT=0
+  (новые тесты: PriceDocument с валютой, build/save/post/unpost, удаление сборки,
+  API-флоу, срез RUB).
+- `python assemblies/tests/runtests.py` — 27 OK, EXIT=0.
+- `cd frontend; npm run build` — ✓ built, EXIT=0.
+
+## Заметки
+- Сборка 549: у 4 SKU (9124, 408, 303, 306) нет `PriceHistory` — теперь они в таблице
+  с пустой ценой и участвуют в расчёте после ручного ввода/калькулятора.
+- `PriceCalculation.currency` — PROTECT, `price_variety` — SET_NULL.
+- `PriceDocument.register_changes()` теперь тоже учитывает валюту (деактивация
+  `is_current` по тройке sku × вид цены × валюта, см. часть 3 ниже) — отдельная
+  функция с учётом валюты для документа больше не нужна.
+- `db.sqlite3`, package*.json, tasks-2026-12-24.txt — не коммитились.
+
+---
+
+# SESSION — 2026-12-27 (часть 3: правки по ревью, вкладка «Установка цен»)
+
+## Правки по ревью комплексного документа
+- `price/models/complex_price_document.py`:
+  - `register_changes()`: строка документа задним числом не перекрывает более свежую
+    цену той же тройки (sku × вид × валюта): при `price_date > document_date` запись
+    пишется в историю с `is_current=False`; деактивация текущей — только если
+    документ не старше; фильтр `is_active=True` при деактивации;
+  - `unregister_changes()`: восстанавливает последнюю активную запись только если
+    у тройки нет другой действующей актуальной цены;
+  - `_items_count()` использует аннотацию `items_active_count` (без N+1);
+  - `UniqueConstraint(document, sku, price_variety, currency, condition=is_active=True)`
+    → миграция `price/migrations/0016_complex_price_item_unique.py` (применена).
+- `price/models/price_document.py` (старый документ): та же семантика дат и
+  `is_active=True` в деактивации; восстановление при отмене — только без текущей.
+- `price/services/complex_document.py`: `_parse_document_date` ловит ValueError из
+  `parse_date` (раньше `2026-13-99` давал «month must be in 1..12»); `serialize_compact`
+  отдаёт `assembly_name` и `items_count` через `_items_count`.
+- `price/views/price_snapshot.py`: `_latest` сортирует `-price_date`, `_rub_priority`,
+  `-id` — свежесть даты важнее приоритета RUB (раньше старая RUB перебивала свежую USD).
+- `price/views/complex_document.py`: `sku-search` только активные SKU.
+- `price/services/complex_document.py`: `document_list` ищет и по коду.
+- `frontend/.../ComplexPriceDocumentEditor.vue`: dirty-трекинг и подтверждение
+  закрытия, кнопка «Удалить» (DELETE API), `roundHalfUp`, API перенесены в
+  `price-catalog/api.js`.
+- `PriceCalculationPanel.vue`: после `changed` (проведение/отмена/удаление)
+  перезагружает расчёт, если нет несохранённых правок.
+- Тесты: `test_price_snapshot_freshness_beats_currency`,
+  `test_complex_document_stale_date_keeps_fresh_price_current`,
+  `test_complex_document_validation_errors`, `test_complex_document_put_and_delete_api`,
+  `test_complex_document_search_by_code_and_sort_after_save`.
+
+## Вкладка «Установка цен» в админке цен
+- `frontend/src/apps/price-catalog/App.vue`: таб `complex` «Установка цен»;
+  старый таб `docs` переименован в «Документы цен».
+- Новый `frontend/src/apps/price-catalog/components/ComplexDocumentJournal.vue` —
+  журнал комплексных документов (поиск, статус, пагинация, loading/empty/error),
+  открытие — `ComplexPriceDocumentEditor` из `assemblies/components`.
+- `frontend/src/apps/price-catalog/api.js`: методы `complexDocuments`,
+  `complexDocument`, `saveComplexDocument`, `postComplexDocument`,
+  `unpostComplexDocument`, `deleteComplexDocument`, `complexSkuSearch`.
+
+## Проверено (часть 3)
+- `python manage.py check` — no issues; `makemigrations --check --dry-run` — No changes.
+- `python configurator/tests/runtests.py` — 110 OK (skipped=1), EXIT=0.
+- `python assemblies/tests/runtests.py` — 27 OK, EXIT=0.
+- `cd frontend; npm run build` — ✓ built, EXIT=0.
+
+## Итог сессии 2026-12-27 (что появилось в системе)
+- Вкладка «Расчет цены» сборки: все выбранные позиции в таблице (даже без цены в БД),
+  редактируемые количество / «Цена без скидки» / «Скидка-наценка» (2 целых + 3 дробных),
+  «Цена» = «Цена без скидки» × (1 − скидка/100), «Сумма», итог; валюта КП и вид цены;
+  калькулятор поставщика (себестоимость в валюте поставщика → RUB → наценка → валюта КП);
+  сохранение/загрузка/удаление расчётов (`PriceCalculation`).
+- КП строится по сохранённому расчёту: 8 колонок, скидка/наценка, валюта.
+- Документ установки цен: новый комплексный `ComplexPriceDocument` (строки
+  SKU × тип цены × валюта; «Записать» / «Провести» / «Отменить проведение» / «Удалить»;
+  привязка к сборке SET_NULL — документ переживает удаление сборки).
+  Старый `PriceDocument` исправлен: учёт валюты и дат при проведении/отмене.
+- Срез последних (`PriceHistory.is_current`): одна актуальная цена на
+  товар × вид цены × валюта; проведение документа задним числом не перекрывает
+  более свежую цену (пишется в историю `is_current=False`).
+- Админка цен (`price-catalog`): табы «Каталог цен», «Документы цен» (старый
+  `PriceDocument`), «Установка цен» (журнал + редактор `ComplexPriceDocument`),
+  «Конфигуратор цен ЭП».
+- Миграции: `assemblies/0010_price_calculation`, `price/0015_complex_price_document`,
+  `price/0016_complex_price_item_unique` (применены к локальной `db.sqlite3`).
+- Документация: `assy.md` (разделы «Расчет цены», «Документ установки цен»),
+  `configurator.md` (API и статус), `SESSION.md` (части 1–3), `.codewhale/handoff.md`.
