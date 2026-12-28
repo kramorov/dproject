@@ -20,6 +20,8 @@ from configurator.api.views import (
     AssemblyFixateView,
     AssemblyToCartView,
     AssemblyQuotationView,
+    AssemblyQuotationPreviewView,
+    AssemblyQuotationCertificatesView,
     AssemblyToRequestView,
     AssemblyAddModuleView,
     ComponentDetailView,
@@ -63,6 +65,8 @@ urlpatterns = [
     path('assemblies/<int:pk>/fixate/', AssemblyFixateView.as_view(), name='configurator_assembly_fixate'),
     path('assemblies/<int:pk>/to-cart/', AssemblyToCartView.as_view(), name='configurator_assembly_to_cart'),
     path('assemblies/<int:pk>/quotation/', AssemblyQuotationView.as_view(), name='configurator_assembly_quotation'),
+    path('assemblies/<int:pk>/quotation/preview/', AssemblyQuotationPreviewView.as_view(), name='configurator_assembly_quotation_preview'),
+    path('assemblies/<int:pk>/quotation/certificates/', AssemblyQuotationCertificatesView.as_view(), name='configurator_assembly_quotation_certificates'),
     path('assemblies/<int:pk>/to-request/', AssemblyToRequestView.as_view(), name='configurator_assembly_to_request'),
     path('assemblies/<int:pk>/add-module/', AssemblyAddModuleView.as_view(), name='configurator_assembly_add_module'),
 

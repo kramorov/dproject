@@ -1474,6 +1474,252 @@ class PriceServiceTest(_ComplianceBase):
         self.assertTrue(any(r['id'] == doc.id for r in by_code['data']))
 
 
+    # ── Срок изготовления, скрытие артикула/бренда, предпросмотр КП ──
+
+    def test_lead_time_saved_and_total_in_calendar_days(self):
+        sku1 = self._sku('__lead-sku-1', 'Срок 1')
+        sku2 = self._sku('__lead-sku-2', 'Срок 2')
+        a = self._assembly_with_skus(sku1, sku2)
+        data = build_assembly_price(a)
+        calc = save_price_calculation(a, {
+            'name': 'Сроки',
+            'document_date': '2026-12-28',
+            'currency_id': data['currency_id'],
+            'price_variety_id': data['price_variety_id'],
+            'items': [
+                {'sku_id': sku1.id, 'price_no_discount': 100, 'quantity': 1,
+                 'lead_time_value': 0, 'lead_time_unit': 'calendar'},
+                {'sku_id': sku2.id, 'price_no_discount': 200, 'quantity': 1,
+                 'lead_time_value': 5, 'lead_time_unit': 'working'},
+            ],
+        })
+        saved = build_assembly_price(a, calculation=calc)
+        by_sku = {it['sku_id']: it for it in saved['items']}
+        self.assertEqual(by_sku[sku1.id]['lead_time_label'], 'в наличии')
+        self.assertEqual(by_sku[sku2.id]['lead_time_label'], '5 рабочих дней')
+        # 2026-12-28 — понедельник: 5 рабочих дней = 7 календарных.
+        self.assertEqual(by_sku[sku2.id]['lead_time_calendar_days'], 7)
+        self.assertEqual(saved['lead_time_total_days'], 7)
+        self.assertEqual(saved['lead_time_total_label'], '7 календарных дней')
+
+    def test_lead_time_validation(self):
+        sku = self._sku('__lead-bad', 'Плохой срок')
+        a = self._assembly_with_skus(sku)
+        data = build_assembly_price(a)
+        with self.assertRaises(ValueError):
+            save_price_calculation(a, {
+                'currency_id': data['currency_id'],
+                'price_variety_id': data['price_variety_id'],
+                'items': [{
+                    'sku_id': sku.id, 'price_no_discount': 1, 'quantity': 1,
+                    'lead_time_value': -1,
+                }],
+            })
+
+    def test_quotation_preview_sections_and_hide_article(self):
+        from commercial.services.assembly_quotation_preview import (
+            build_assembly_quotation_preview,
+        )
+        sku = self._sku('__preview-sku', 'Предпросмотр')
+        a = self._assembly_with_skus(sku)
+        data = build_assembly_price(a)
+        calc = save_price_calculation(a, {
+            'name': 'Превью',
+            'currency_id': data['currency_id'],
+            'price_variety_id': data['price_variety_id'],
+            'items': [{
+                'sku_id': sku.id, 'price_no_discount': 100, 'quantity': 2,
+                'hide_article_brand': True,
+                'lead_time_value': 3, 'lead_time_unit': 'calendar',
+            }],
+        })
+        preview = build_assembly_quotation_preview(a, calculation=calc, options={
+            'table_composition': True, 'lead_time': True, 'compliance': False,
+            'descriptions': False, 'hide_article': True, 'specification': True,
+            'certificates': False,
+        })
+        self.assertIn('table_composition', preview['sections'])
+        self.assertNotIn('compliance', preview['sections'])
+        row = preview['table']['rows'][0]
+        self.assertEqual(row['article'], '')
+        self.assertTrue(row['hide_article'])
+        self.assertEqual(row['lead_time'], '3 календарных дня')
+        self.assertEqual(preview['lead_time_total_days'], 3)
+        spec = preview['specifications'][0]
+        self.assertEqual(spec['article'], '')
+        self.assertFalse(any(
+            (r['label'] or '').strip().lower() in ('бренд', 'brand')
+            for r in spec['rows']
+        ))
+
+        # Без опции «Не выводить артикул» артикул остаётся.
+        preview2 = build_assembly_quotation_preview(a, calculation=calc, options={
+            'hide_article': False, 'specification': False, 'table_composition': True,
+        })
+        self.assertEqual(preview2['table']['rows'][0]['article'], sku.code)
+
+    def _auth_client(self):
+        """APIClient с профилем administrators (права configurator.rules/admin.prices)."""
+        from rest_framework.test import APIClient
+        from project_customers.models.user import ProjectCustomerUser
+
+        profile = (ProjectCustomerUser.objects
+                   .filter(system_groups__code='administrators', user__isnull=False)
+                   .select_related('user').first())
+        if profile is None:
+            self.skipTest('нет профиля administrators с Django User')
+        client = APIClient()
+        client.force_login(profile.user)
+        session = client.session
+        session['customer_user_id'] = profile.id
+        session.save()
+        return client
+
+    def test_quotation_preview_api(self):
+        from rest_framework.test import APIClient
+
+        sku = self._sku('__preview-api-sku', 'API превью')
+        a = self._assembly_with_skus(sku)
+        # Аноним без прав — 403 (эндпоинты не AllowAny).
+        anon = APIClient()
+        anon_resp = anon.get(f'/api/configurator/assemblies/{a.id}/quotation/preview/')
+        self.assertEqual(anon_resp.status_code, 403)
+
+        client = self._auth_client()
+        resp = client.get(f'/api/configurator/assemblies/{a.id}/quotation/preview/')
+        self.assertEqual(resp.status_code, 200)
+        body = resp.json()
+        self.assertIn('options', body)
+        self.assertIn('table', body)
+
+        resp = client.get(
+            f'/api/configurator/assemblies/{a.id}/quotation/preview/'
+            '?table_composition=0&specification=0&lead_time=0'
+        )
+        self.assertEqual(resp.status_code, 200)
+        body = resp.json()
+        self.assertIsNone(body['table'])
+        self.assertEqual(body['sections'], [])
+
+        resp = client.get(
+            f'/api/configurator/assemblies/{a.id}/quotation/preview/?calculation_id=abc'
+        )
+        self.assertEqual(resp.status_code, 400)
+
+        # Пакет сертификатов тоже недоступен анониму.
+        cert_anon = anon.get(f'/api/configurator/assemblies/{a.id}/quotation/certificates/')
+        self.assertEqual(cert_anon.status_code, 403)
+
+    def test_hide_article_strips_brand_literal_in_template(self):
+        """Бренд, вписанный в шаблон литералом (Hy-Lock), тоже скрывается."""
+        from commercial.services.assembly_quotation_preview import (
+            sku_description, sku_name,
+        )
+        from sku.models import SKU
+
+        sku = SKU.objects.select_related('brand').filter(pk=408).first()
+        if sku is None:
+            self.skipTest('нет SKU 408')
+        brand = sku.brand.name if sku.brand else ''
+        full = sku_description(sku, hide_article=False)
+        if brand and brand.lower() not in full.lower():
+            self.skipTest('у SKU 408 нет литерального бренда в шаблоне')
+        hidden = sku_description(sku, hide_article=True)
+        hidden_name = sku_name(sku, hide_article=True)
+        self.assertNotIn(brand.lower(), hidden.lower())
+        self.assertNotIn(brand.lower(), hidden_name.lower())
+        self.assertNotIn((sku.code or '').lower(), hidden.lower())
+
+    def test_hide_article_filters_spec_brand_in_series_and_article(self):
+        """Спецификация: бренд в значении «Серия» и строка «Артикул» скрываются."""
+        from commercial.services.assembly_quotation_preview import (
+            _build_specifications, sku_brand_name,
+        )
+        from sku.models import SKU
+
+        sku = SKU.objects.select_related('brand').filter(pk=408).first()
+        if sku is None:
+            self.skipTest('нет SKU 408')
+        brand = sku_brand_name(sku)
+        items = [{'sku_id': sku.id, 'kind': 'sku', 'code': sku.code,
+                  'name': sku.name, 'quantity': 1, 'hide_article_brand': True}]
+        spec = _build_specifications(items, {sku.id})[0]
+        self.assertFalse(any(
+            (r.get('label') or '').strip().lower() in ('бренд', 'brand')
+            for r in spec['rows']
+        ))
+        self.assertFalse(any(
+            brand and brand.lower() in (r.get('value') or '').lower()
+            for r in spec['rows']
+        ))
+        self.assertEqual(spec['article'], '')
+
+    def test_hide_article_is_per_row_not_per_sku(self):
+        """Один SKU в двух строках: скрывается только отмеченная строка."""
+        from commercial.services.assembly_quotation_preview import (
+            _build_table, _hidden_row_indexes,
+        )
+
+        items = [
+            {'sku_id': 408, 'kind': 'sku', 'code': 'CMC-10M-8R', 'name': 'x',
+             'quantity': 1, 'hide_article_brand': True},
+            {'sku_id': 408, 'kind': 'sku', 'code': 'CMC-10M-8R', 'name': 'x',
+             'quantity': 2, 'hide_article_brand': False},
+        ]
+        hidden = _hidden_row_indexes(items, True)
+        table = _build_table(items, {'lead_time': False}, hidden)
+        self.assertEqual(table['rows'][0]['article'], '')
+        self.assertTrue(table['rows'][0]['hide_article'])
+        self.assertEqual(table['rows'][1]['article'], 'CMC-10M-8R')
+        self.assertFalse(table['rows'][1]['hide_article'])
+
+    def test_hide_article_applies_to_compliance_and_certificates(self):
+        from commercial.services.assembly_quotation_preview import (
+            _build_certificates, _hidden_sku_ids,
+        )
+        from sku.models import SKU
+
+        sku = SKU.objects.filter(pk=9124).first()
+        if sku is None:
+            self.skipTest('нет SKU 9124')
+        items = [{'sku_id': sku.id, 'kind': 'sku', 'code': sku.code,
+                  'name': sku.name, 'quantity': 1, 'hide_article_brand': True}]
+        hidden_ids = _hidden_sku_ids(items, True)
+        certs = _build_certificates(items, hidden_ids)
+        self.assertEqual(certs[0]['article'], '')
+        self.assertTrue(certs[0]['hide_article'])
+
+    def test_hide_article_brand_parses_string_false(self):
+        """Строка «false»/«0» в hide_article_brand не превращается в True."""
+        from assemblies.services.price import _to_bool
+
+        self.assertFalse(_to_bool('false'))
+        self.assertFalse(_to_bool('0'))
+        self.assertFalse(_to_bool(None))
+        self.assertTrue(_to_bool('1'))
+        self.assertTrue(_to_bool('true'))
+        self.assertTrue(_to_bool(True))
+
+    def test_certificates_zip_for_sku_with_cert(self):
+        import io
+        import zipfile
+        from sku.models import SKU
+        from commercial.services.assembly_quotation_preview import (
+            build_quotation_certificates_zip,
+        )
+
+        sku = SKU.objects.filter(pk=9124).first()
+        if sku is None:
+            self.skipTest('нет SKU 9124')
+        a = self._assembly_with_skus(sku)
+        result = build_quotation_certificates_zip(a)
+        if not result['files']:
+            self.skipTest('нет доступных файлов сертификатов (хранилище)')
+        zf = zipfile.ZipFile(io.BytesIO(result['bytes']))
+        self.assertEqual(len(zf.namelist()), len(result['files']))
+        self.assertTrue(all(name.lower().endswith('.pdf') for name in zf.namelist()))
+
+
 class SourceLabelTest(unittest.TestCase):
     def test_derivation_uses_parent_code(self):
         self.assertEqual(

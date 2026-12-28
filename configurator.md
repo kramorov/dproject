@@ -172,6 +172,8 @@ GET    /api/configurator/assemblies/{id}/price/sku-search/?q=&currency_id=&price
 POST   /api/configurator/assemblies/{id}/price/apply/  # записать цены в PriceHistory (право admin.prices)
 POST   /api/configurator/assemblies/{id}/price-document/  # сформировать ComplexPriceDocument из расчёта (configurator.rules ИЛИ admin.prices, edit)
 GET    /api/configurator/assemblies/{id}/quotation/   # КП (.docx; query: calculation_id)
+GET    /api/configurator/assemblies/{id}/quotation/preview/       # КП (JSON для попапа; calculation_id + опции; configurator.rules:view ИЛИ admin.prices:view)
+GET    /api/configurator/assemblies/{id}/quotation/certificates/  # ZIP сертификатов уникальных SKU (email-вариант PDF; те же права)
 
 # Админка цен (price): комплексные документы установки цен
 GET    /api/admin/prices/complex-documents/            # список (assembly_id, status, search, limit, offset)
@@ -230,6 +232,15 @@ GET    /api/configurator/admin/equipment-type-parameters/schema/?equipment_type=
   (`score_candidate`, `rank_items`, `rank_model_items` — «минимальное отклонение»;
   `filter_by_requirements` добавляет `match_penalty`/`match_fit`); PA-рейтинг
   `torque_score_sr`/`torque_score_da` перенесён сюда, `TorqueSelectorService` делегирует
+- ✅ Предпросмотр КП: `GET /assemblies/{id}/quotation/preview/`
+  (`commercial/services/assembly_quotation_preview.py`) — секции по опциям
+  (таблица состава, срок изготовления, анализ соответствия, описания компонентов,
+  спецификация, пакет сертификатов), UI — `QuotationPreviewModal.vue`
+  (закрывается только по кнопкам); права `configurator.rules:view` ИЛИ `admin.prices:view`
+- ✅ Пакет сертификатов: `GET /assemblies/{id}/quotation/certificates/` (ZIP)
+- ✅ Срок изготовления строк калькуляции (`lead_time_value` + `lead_time_unit`,
+  0 → «в наличии», рабочие дни = Пн–Пт) и флаг `hide_article_brand` (скрыть артикул/бренд
+  в таблице, описании, спецификации, анализе и сертификатах; опция «Не выводить артикул»)
 - ✅ «Расчет цены»: `GET /assemblies/{id}/price/` (`assemblies/services/price.py`) —
   все выбранные позиции, редактируемые кол-во / цена без скидки / скидка-наценка
   (2+3 знака), валюта КП и вид цены, калькулятор поставщика, сохранение расчётов

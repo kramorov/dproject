@@ -18,6 +18,7 @@
 """
 from __future__ import annotations
 
+from datetime import timedelta
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 
 from django.db import transaction
@@ -38,6 +39,72 @@ MAX_QUOTE_PRICE = Decimal('99999999999999.99')
 MAX_ROW_MONEY = Decimal('999999999999.99')
 DEFAULT_COST_VARIETY_CODE = 'sc-with-vat'
 DEFAULT_RETAIL_VARIETY_CODE = 'rrp-with-vat'
+MAX_LEAD_TIME = 9999
+LEAD_TIME_UNITS = ('calendar', 'working')
+
+
+def _plural_days(n):
+    """Русское склонение слова «день»."""
+    n = abs(int(n or 0))
+    if n % 10 == 1 and n % 100 != 11:
+        return 'день'
+    if 2 <= n % 10 <= 4 and not 12 <= n % 100 <= 14:
+        return 'дня'
+    return 'дней'
+
+
+def lead_time_to_calendar_days(value, unit='calendar', start_date=None):
+    """Срок изготовления в календарные дни.
+
+    Рабочие дни считаются по календарю Пн–Пт (без производственного
+    календаря праздников — в проекте его нет). 0 — «в наличии».
+    """
+    if value is None or value == '':
+        return None
+    days = int(value)
+    if days <= 0:
+        return 0
+    if unit != 'working':
+        return days
+    start = start_date or timezone.localdate()
+    current = start
+    remaining = days
+    while remaining > 0:
+        current += timedelta(days=1)
+        if current.weekday() < 5:
+            remaining -= 1
+    return (current - start).days
+
+
+def format_lead_time(value, unit='calendar'):
+    """Подпись срока изготовления строки: «в наличии» / «5 рабочих дней»."""
+    if value is None or value == '':
+        return ''
+    days = int(value)
+    if days <= 0:
+        return 'в наличии'
+    unit = unit if unit in LEAD_TIME_UNITS else 'calendar'
+    adj = _lead_time_adjective(days, unit)
+    return f'{days} {adj} {_plural_days(days)}'
+
+
+def _lead_time_adjective(days, unit='calendar'):
+    """Согласование прилагательного с «день/дня/дней»."""
+    form = _plural_days(days)
+    if unit == 'working':
+        return 'рабочий' if form == 'день' else 'рабочих'
+    return 'календарный' if form == 'день' else 'календарных'
+
+
+def format_calendar_days(days):
+    """Подпись общего срока (всегда в календарных днях)."""
+    if days is None:
+        return ''
+    days = int(days)
+    if days <= 0:
+        return 'в наличии'
+    adj = _lead_time_adjective(days, 'calendar')
+    return f'{days} {adj} {_plural_days(days)}'
 
 
 # ── Базовые helpers ─────────────────────────────────────────────────────────
@@ -58,6 +125,17 @@ def _to_int(value):
         return int(value)
     except (TypeError, ValueError):
         return None
+
+
+def _to_bool(value):
+    """Bool из JSON/формы/строки: «false»/«0»/«нет» → False (не bool('false'))."""
+    if isinstance(value, bool):
+        return value
+    if value is None:
+        return False
+    if isinstance(value, (int, float)):
+        return bool(value)
+    return str(value).strip().lower() in ('1', 'true', 'on', 'yes', 'да')
 
 
 def _q(value, quant=MONEY_QUANT):
@@ -283,8 +361,15 @@ def _make_item(*, n, sku_id, code, name, path, quantity, kind='sku',
                base_currency_code=None, base_price_rub=None,
                price_no_discount=None, price_source='manual', discount_pct=None,
                supplier_price=None, supplier_currency_id=None,
-               supplier_currency_code=None, markup_pct=None):
+               supplier_currency_code=None, markup_pct=None,
+               lead_time_value=None, lead_time_unit='calendar',
+               hide_article_brand=False):
     discount = _clamp_pct(discount_pct)
+    lead_time_value = _to_int(lead_time_value)
+    if lead_time_value is not None:
+        lead_time_value = max(0, min(MAX_LEAD_TIME, lead_time_value))
+    if lead_time_unit not in LEAD_TIME_UNITS:
+        lead_time_unit = 'calendar'
     pnd = _q(_to_decimal(price_no_discount))
     price = _compute_price(pnd, discount)
     line_sum = _q(price * int(quantity or 0)) if price is not None else None
@@ -315,6 +400,10 @@ def _make_item(*, n, sku_id, code, name, path, quantity, kind='sku',
         'supplier_currency_id': supplier_currency_id,
         'supplier_currency_code': supplier_currency_code,
         'markup_pct': float(markup) if markup is not None else None,
+        'lead_time_value': lead_time_value,
+        'lead_time_unit': lead_time_unit,
+        'lead_time_label': format_lead_time(lead_time_value, lead_time_unit),
+        'hide_article_brand': bool(hide_article_brand),
     }
 
 
@@ -426,6 +515,9 @@ def _saved_items(calculation):
             supplier_currency_id=it.supplier_currency_id,
             supplier_currency_code=supplier_code,
             markup_pct=it.markup_pct,
+            lead_time_value=it.lead_time_value,
+            lead_time_unit=it.lead_time_unit,
+            hide_article_brand=it.hide_article_brand,
         ))
     return items
 
@@ -518,6 +610,18 @@ def build_assembly_price(assembly, *, calculation=None, currency=None,
         comment = ''
         quote_price = None
 
+    # Срок изготовления: по строкам и общий (максимум) в календарных днях.
+    lead_start = document_date or timezone.localdate()
+    lead_days_values = []
+    for it in items:
+        days = lead_time_to_calendar_days(
+            it.get('lead_time_value'), it.get('lead_time_unit') or 'calendar', lead_start,
+        )
+        it['lead_time_calendar_days'] = days
+        if days is not None:
+            lead_days_values.append(days)
+    lead_time_total_days = max(lead_days_values) if lead_days_values else None
+
     total = _items_total(items)
     missing = sum(1 for it in items if it['price_no_discount'] is None)
     retail_default = _preferred_variety(DEFAULT_RETAIL_VARIETY_CODE)
@@ -557,6 +661,8 @@ def build_assembly_price(assembly, *, calculation=None, currency=None,
         'quote_price_effective': float(quote_effective),
         'lines_count': len(items),
         'missing_prices': missing,
+        'lead_time_total_days': lead_time_total_days,
+        'lead_time_total_label': format_calendar_days(lead_time_total_days),
         'calculations': _calculation_list(assembly),
     }
 
@@ -813,6 +919,18 @@ def save_price_calculation(assembly, data, user=None):
         supplier_price = _q(_to_decimal(raw.get('supplier_price')))
         supplier_code = currency_codes.get(sup_cur_id) if sup_cur_id else None
         markup = _clamp_markup(raw.get('markup_pct'))
+        lead_time_raw = raw.get('lead_time_value')
+        lead_time_value = None
+        if lead_time_raw not in (None, ''):
+            lead_time_value = _to_int(lead_time_raw)
+            if lead_time_value is None or lead_time_value < 0:
+                raise ValueError(f'Строка {idx}: некорректный срок изготовления')
+            if lead_time_value > MAX_LEAD_TIME:
+                raise ValueError(f'Строка {idx}: срок изготовления слишком большой')
+        lead_time_unit = str(raw.get('lead_time_unit') or 'calendar').strip().lower()
+        if lead_time_unit not in LEAD_TIME_UNITS:
+            lead_time_unit = 'calendar'
+        hide_article_brand = _to_bool(raw.get('hide_article_brand'))
         if base_price is not None and abs(base_price) > MAX_ROW_MONEY:
             raise ValueError(f'Строка {idx}: цена из БД слишком большая')
         if price_no_discount is not None and abs(price_no_discount) > MAX_ROW_MONEY:
@@ -863,6 +981,9 @@ def save_price_calculation(assembly, data, user=None):
             supplier_price=supplier_price,
             supplier_currency_id=sup_cur_id,
             markup_pct=markup,
+            lead_time_value=lead_time_value,
+            lead_time_unit=lead_time_unit,
+            hide_article_brand=hide_article_brand,
         ))
     if to_create:
         PriceCalculationItem.objects.bulk_create(to_create)

@@ -211,12 +211,23 @@
                 КП будет сформировано по сохранённому расчёту #{{ priceCalculationId }}.
                 <button class="btn-secondary btn-small" @click="priceCalculationId = null">Сбросить</button>
               </p>
-              <button class="btn-primary" :disabled="quotationLoading" @click="downloadQuotation">
-                {{ quotationLoading ? 'Формирование...' : '📄 Сформировать КП (.docx)' }}
-              </button>
+              <div class="quotation-actions">
+                <button class="btn-primary" :disabled="quotationLoading" @click="openQuotationPreview">
+                  👁 Предпросмотр КП
+                </button>
+                <button class="btn-secondary btn-small" :disabled="quotationLoading" @click="downloadQuotation">
+                  {{ quotationLoading ? 'Формирование...' : '📄 Сформировать КП (.docx)' }}
+                </button>
+              </div>
               <div v-if="quotationError" class="error-msg">{{ quotationError }}</div>
               <div v-if="quotationDone" class="hint">Файл КП сформирован и скачан.</div>
             </div>
+            <QuotationPreviewModal
+              v-if="quotationPreviewOpen && assembly"
+              :assembly-id="assembly.id"
+              :calculation-id="priceCalculationId"
+              @close="quotationPreviewOpen = false"
+            />
           </section>
         </template>
 
@@ -403,10 +414,11 @@ import ClimateFilter from '@/shared/components/ClimateFilter.vue'
 import ExdFilter from '@/shared/components/ExdFilter.vue'
 import EngineerProductCard from '@/shared/components/catalog/EngineerProductCard.vue'
 import PriceCalculationPanel from '@/apps/assemblies/components/PriceCalculationPanel.vue'
+import QuotationPreviewModal from '@/apps/assemblies/components/QuotationPreviewModal.vue'
 
 export default {
   name: 'ComplexSelectionPage',
-  components: { ClimateFilter, ExdFilter, EngineerProductCard, PriceCalculationPanel },
+  components: { ClimateFilter, ExdFilter, EngineerProductCard, PriceCalculationPanel, QuotationPreviewModal },
   data() {
     return {
       equipmentTypes: [],
@@ -454,6 +466,7 @@ export default {
       quotationLoading: false,
       quotationError: '',
       quotationDone: false,
+      quotationPreviewOpen: false,
     }
   },
   computed: {
@@ -1302,6 +1315,12 @@ export default {
       }
     },
 
+    openQuotationPreview() {
+      if (!this.assembly) return
+      this.quotationError = ''
+      this.quotationPreviewOpen = true
+    },
+
     async downloadQuotation() {
       if (!this.assembly || this.quotationLoading) return
       this.quotationLoading = true
@@ -1461,6 +1480,7 @@ h3 { margin: 0 0 8px; font-size: 1rem; }
 .compliance-margin { white-space: nowrap; font-variant-numeric: tabular-nums; color: #374151; }
 .price-total { margin-top: 10px; text-align: right; font-size: 0.95rem; }
 .quotation-summary { font-size: 0.9rem; margin: 8px 0 12px; }
+.quotation-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .quotation-summary .missing { color: #b45309; }
 .component-tabs { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 12px; }
 .component-tab {

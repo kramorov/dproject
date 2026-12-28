@@ -28,6 +28,8 @@ export default {
   complexSkuSearch(q) { return api.get('/admin/prices/complex-documents/sku-search/', { params: { q } }) },
   toCart(id, data = {}) { return api.post(`${B}/${id}/to-cart/`, data) },
   quotation(id, params = {}) { return api.get(`${B}/${id}/quotation/`, { responseType: 'blob', params }) },
+  quotationPreview(id, params = {}) { return api.get(`${B}/${id}/quotation/preview/`, { params }) },
+  quotationCertificates(id, params = {}) { return api.get(`${B}/${id}/quotation/certificates/`, { responseType: 'blob', params }) },
   quotationUrl(id, params = {}) {
     const qs = new URLSearchParams(params || {}).toString()
     return `${B}/${id}/quotation/${qs ? `?${qs}` : ''}`

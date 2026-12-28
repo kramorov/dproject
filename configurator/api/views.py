@@ -597,6 +597,98 @@ class AssemblyToCartView(APIView):
         })
 
 
+class AssemblyQuotationPreviewView(APIView):
+    """GET /api/configurator/assemblies/{id}/quotation/preview/ — КП (JSON, попап).
+
+    Query params:
+      calculation_id — сохранённая калькуляция (иначе свежий расчёт);
+      опции окна настройки вида КП (table_composition, lead_time, compliance,
+      descriptions, hide_article, specification, certificates) — bool-подобные.
+    """
+
+    permission_classes = [SystemObjectPermission]
+    required_objects = [
+        ('configurator.rules', 'view'),
+        ('admin.prices', 'view'),
+    ]
+
+    def get(self, request, pk):
+        assembly = get_object_or_404(AssemblyRequirements, pk=pk)
+
+        try:
+            calc_id = _int_param(request.query_params.get('calculation_id'))
+        except ValueError as exc:
+            return Response({'error': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+
+        calculation = None
+        if calc_id is not None:
+            from assemblies.models import PriceCalculation
+            calculation = get_object_or_404(
+                PriceCalculation, pk=calc_id, assembly=assembly,
+            )
+
+        from commercial.services.assembly_quotation_preview import (
+            OPTION_DEFS,
+            build_assembly_quotation_preview,
+        )
+
+        options = {
+            key: request.query_params.get(key)
+            for key, _label in OPTION_DEFS
+            if key in request.query_params
+        }
+        data = build_assembly_quotation_preview(
+            assembly, calculation=calculation, options=options,
+        )
+        return Response(data)
+
+
+class AssemblyQuotationCertificatesView(APIView):
+    """GET /api/configurator/assemblies/{id}/quotation/certificates/ — ZIP сертификатов.
+
+    Уникальные SKU калькуляции → активные сертификаты серии → email-вариант
+    PDF → ZIP. Query param: calculation_id (опционально).
+    """
+
+    permission_classes = [SystemObjectPermission]
+    required_objects = [
+        ('configurator.rules', 'view'),
+        ('admin.prices', 'view'),
+    ]
+
+    def get(self, request, pk):
+        assembly = get_object_or_404(AssemblyRequirements, pk=pk)
+
+        try:
+            calc_id = _int_param(request.query_params.get('calculation_id'))
+        except ValueError as exc:
+            return Response({'error': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+
+        calculation = None
+        if calc_id is not None:
+            from assemblies.models import PriceCalculation
+            calculation = get_object_or_404(
+                PriceCalculation, pk=calc_id, assembly=assembly,
+            )
+
+        from commercial.services.assembly_quotation_preview import (
+            build_quotation_certificates_zip,
+        )
+
+        result = build_quotation_certificates_zip(assembly, calculation=calculation)
+        if not result['files']:
+            return Response(
+                {'error': 'Для позиций калькуляции не найдено сертификатов'},
+                status=status.HTTP_404_NOT_FOUND,
+            )
+        response = HttpResponse(result['bytes'], content_type='application/zip')
+        response['Content-Disposition'] = (
+            f'attachment; filename="{result["filename"]}"'
+        )
+        response['X-Cert-Files-Count'] = str(len(result['files']))
+        return response
+
+
 class AssemblyQuotationView(APIView):
     """GET /api/configurator/assemblies/{id}/quotation/ — КП (.docx) по сборке."""
 

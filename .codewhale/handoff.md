@@ -5,21 +5,20 @@
 `SESSION_ARCHIVE.md`), `assy.md`, `configurator.md`. Хэндофф обновляется
 по запросу «подготовь хэндофф».
 
-- **State:** всё за сессию 2026-12-28 сделано, проверено локально и закоммичено:
-  ветка `office-work`, коммит «калькуляция цены: ручные строки, комментарий,
-  курсы, цена для КП» (16 файлов). Не коммитились (не наши/служебные): `db.sqlite3`,
-  `tasks-2026-12-28.txt` и удалённые пользователем `tasks-2026-12-21..24.txt`,
-  `session_202605*.json`. В коммит вошли:
-  `assemblies/models/price_calculation.py`, `assemblies/services/price.py`,
-  `assemblies/migrations/0011_price_calculation_document.py` (новый),
-  `assemblies/migrations/0012_backfill_price_calculation_item_source.py` (новый),
-  `configurator/api/views.py`, `configurator/urls.py`,
-  `configurator/tests/test_compliance.py`, `core/permissions.py`,
-  `project_customers/tests/test_access.py`,
-  `frontend/src/apps/assemblies/api.js`,
-  `frontend/src/apps/assemblies/components/PriceCalculationPanel.vue`,
-  `price/services/complex_document.py`, документы (`SESSION.md`, `assy.md`,
-  `configurator.md`, `.codewhale/handoff.md`).
+- **State:** за сессию 2026-12-28 сделано и проверено локально:
+  - часть 1 «Калькуляция цены» — закоммичена ранее (коммит `1a9d1e26`, 16 файлов);
+  - часть 2 «Срок изготовления, скрытие артикула/бренда, предпросмотр КП» + правки
+    по ревью — **НЕ закоммичено** (коммит — по команде пользователя),
+    ветка `office-work`. Изменены: `assemblies/models/price_calculation.py`,
+    `assemblies/services/price.py`, `commercial/services/numbering.py`,
+    `configurator/api/views.py`, `configurator/urls.py`,
+    `configurator/tests/test_compliance.py`, `frontend/src/apps/assemblies/api.js`,
+    `frontend/src/apps/assemblies/components/PriceCalculationPanel.vue`,
+    `frontend/src/pages/ComplexSelectionPage.vue`, документы (`SESSION.md`,
+    `assy.md`, `configurator.md`, `.codewhale/handoff.md`).
+    Новые файлы: `assemblies/migrations/0013_pricecalculationitem_hide_article_brand_and_more.py`
+    (применена к локальной БД), `commercial/services/assembly_quotation_preview.py`,
+    `frontend/src/apps/assemblies/components/QuotationPreviewModal.vue`.
 - **Не коммитить:** `db.sqlite3`, `package.json`, `package-lock.json`,
   `tasks-2026-12-28.txt` (и удалённые `tasks-2026-12-21..24.txt`,
   `session_202605*.json` — это не наша правка).
@@ -94,9 +93,16 @@
   `price_source`, у `quote_price` добавлен `max`.
 
 ## Открытые задачи
-- **Отдельная задача:** форма КП с «Ценой для КП» (сейчас КП строится по
-  `build_assembly_price`, 8 колонок).
-- **`db.sqlite3`** — не коммитится (локальная БД с применёнными 0011/0012).
+- **Отдельная задача:** форма КП с «Ценой для КП» / округлённой суммой (сейчас КП
+  строится по `build_assembly_price`, 8 колонок); в предпросмотр «Цена для КП»
+  выводится как итог.
+- **Отдельная задача:** производственный календарь праздников для рабочих дней
+  срока изготовления (сейчас Пн–Пт без праздников).
+- **Отдельная задача:** размещение пакета сертификатов на медиа-сервере с
+  ограниченным сроком скачивания (сейчас ZIP формируется на лету).
+- **Коммит части 2** (сроки, скрытие артикула/бренда, предпросмотр КП, правки по
+  ревью) — не закоммичено, ждёт команды пользователя.
+- **`db.sqlite3`** — не коммитится (локальная БД с применёнными 0011/0012/0013).
 - **UI-смоук в браузере** (Playwright, `test100500/123456`, `/selector/complex/549`) — **выполнен**:
   вкладка «Расчет цены» открывается; добавление SKU-строки (поиск `GAS-15`, ручная метка,
   «Цена из БД» 5,50 USD → 450,47 ₽), текстовой строки (1 500 ₽), калькулятор
@@ -132,3 +138,80 @@
   (база), дизайн «результаты подбора не в БД», «Каталог цен»/`price-catalog`.
 - 2026-12-22: Derivation Rules `is_not_set`, exact/compatible split, `test100500`.
 - 2026-12-21: Provenance требований, компактная карточка DerivationRule, план сценариев.
+
+## Сессия 2026-12-28 (часть 2) — срок изготовления, скрытие артикула/бренда, предпросмотр КП
+
+### Модель и миграция
+- `PriceCalculationItem`: `lead_time_value` (0 → «в наличии», null → не указан),
+  `lead_time_unit` (`calendar`/`working`), `hide_article_brand`.
+- `assemblies/migrations/0013_pricecalculationitem_hide_article_brand_and_more.py`
+  применена к локальной БД.
+
+### Сервис
+- `assemblies/services/price.py`: `lead_time_to_calendar_days` (рабочие = Пн–Пт,
+  без праздников), `format_lead_time`/`format_calendar_days` (согласование:
+  «1 календарный день», «5 рабочих дней»), строки отдают `lead_time_*` и
+  `hide_article_brand`; `build_assembly_price` — `lead_time_total_days` (max) и
+  `lead_time_total_label`; `save_price_calculation` — валидация срока 0..9999.
+- `commercial/services/numbering.py`: `peek_quotation_number()` (без инкремента).
+- НОВЫЙ `commercial/services/assembly_quotation_preview.py`:
+  `OPTION_DEFS` (7 чек-боксов), `build_assembly_quotation_preview` (секции:
+  таблица состава без цен комплектующих, сроки, анализ соответствия, описания
+  компонентов с портами/аксессуарами, спецификации `_extract_spec_rows`,
+  сертификаты), `build_quotation_certificates_zip` (уникальные SKU → `cert_docs`
+  серии → email-вариант PDF → ZIP `certificates_assembly_{id}.zip`).
+- API (`configurator`): `GET .../quotation/preview/` (JSON, `calculation_id` +
+  опции), `GET .../quotation/certificates/` (ZIP, 404 если пусто) — `AllowAny`
+  (исправлено по ревью: `SystemObjectPermission`, `configurator.rules:view` ИЛИ
+  `admin.prices:view`, аноним → 403).
+
+### Фронт
+- `PriceCalculationPanel.vue`: колонки «Срок изготовления» (число + селектор
+  календ./раб. дн.) и «Скрыть арт./бренд»; поля в `normalizeItem` / `addSkuRow` /
+  `addTextRow` / `buildItemsPayload`.
+- НОВЫЙ `QuotationPreviewModal.vue` (`<script setup>`): попап КП, закрывается
+  только по кнопкам; панель настроек (чек-боксы); секции; скачивание ZIP.
+- `ComplexSelectionPage.vue`: вкладка «Формирование КП» — кнопка «Предпросмотр КП»
+  (попап) + прежняя .docx; `assemblies/api.js` — `quotationPreview`,
+  `quotationCertificates`.
+
+### Проверено
+- `python manage.py check` — no issues; `makemigrations --check --dry-run` — No changes.
+- `python configurator/tests/runtests.py` — 132 OK (skipped=1), 0 FAIL/ERROR.
+- `cd frontend; npm run build` — ✓ built.
+- Живая проверка сборки 549: предпросмотр отдаёт 4 спецификации (28 строк
+  распределитель, 9 фитинг), описания с 3 портами/аксессуарами, 1 сертификат;
+  ZIP сертификатов 481 742 байта (`ТР ТС 012 SMARTA-SV.pdf`).
+- UI-смоук `/selector/complex/549` под `test100500`: попап открывается, чек-боксы
+  работают, ошибок доступа нет (после перевода на `SystemObjectPermission`).
+
+### Вопросы пользователя (ответы)
+- Спецификации КП: да, по шаблону `EquipmentType.spec_template` (приоритет —
+  `model_line.spec_template`, если задан; у SKU 9124/408/303/306 он пуст).
+- Рабочие дни: производственного календаря в проекте нет → Пн–Пт без праздников.
+- «Не выводить артикул» работает только с флагами строк сохранённой калькуляции.
+
+## Правки по ревью (2026-12-28, часть 2)
+
+- **Скрытие артикула/бренда (High):** `sku_description`/`sku_name` теперь всегда прогоняют
+  результат через `_strip_tokens` при `hide_article=True` — ловит бренд, вписанный в шаблон
+  литералом (напр. `Hy-Lock` у SKU 408), и чистит пунктуацию/пробелы. Проверено сканом
+  первых 120 активных SKU: утечек 0.
+- **Спецификации (High):** при скрытии удаляются строки «Бренд»/«Brand»/«Артикул»/«Код»/«Модель»,
+  а из значений остальных строк вырезаются артикул/бренд (ловит «Серия = RD - Artorq»).
+- **Построчное скрытие (Medium):** таблица использует `_hidden_row_indexes` (по индексу строки),
+  секции по SKU — `_hidden_sku_ids`. Один SKU в двух строках: скрывается только отмеченная.
+- **Анализ соответствия / сертификаты (Medium):** скрытие распространено и на них;
+  в compliance сопоставление идёт через `ComponentRequirement.selected_sku_id`
+  (т.к. `selected.id` — pk объекта-источника, а не SKU).
+- **Права (Medium):** `quotation/preview/` и `quotation/certificates/` — `SystemObjectPermission`
+  `required_objects=[('configurator.rules','view'),('admin.prices','view')]` (аноним → 403).
+- **Номер КП (Medium):** `peek_quotation_number` документирован (соответствует
+  `generate_quotation_number(None, None)` — путь docx), в шапке попапа пометка
+  «предварительный номер».
+- **bool (Low):** `_to_bool` в `price.py` — строка «false»/«0» не становится True.
+- **N+1 / O(n²) (Low):** `_build_component_descriptions` грузит SKU/EquipmentType картами,
+  аксессуары раскладываются по пути предка (без вложенного цикла).
+- **Логирование (Low):** ошибки чтения сертификата — `logger.warning`.
+- **Blob-ошибки (Low):** `blobErrorText` в модалке читает JSON из Blob.
+- Тесты: 132 OK (skipped=1), +5 регрессионных тестов; `npm run build` — ok.

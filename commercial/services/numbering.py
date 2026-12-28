@@ -75,3 +75,15 @@ def generate_quotation_number(project_customer, project_customer_user):
         return DocumentNumerator.get_next_code('КП', year=timezone.now().year)
 
     return render_number_template(template, company_seq, user_seq)
+
+
+def peek_quotation_number() -> str:
+    """Следующий номер КП БЕЗ инкремента — для предпросмотра/попапа.
+
+    Соответствует пути ``generate_quotation_number(None, None)``, который
+    используется в ``build_assembly_quotation`` (у сборки нет компании/пользователя):
+    тот же универсальный нумератор «КП». Номер предварительный — при реальном
+    формировании КП он может измениться, если параллельно созданы другие КП.
+    """
+    from documents.models.document_numerator import DocumentNumerator
+    return DocumentNumerator.peek_next_code('КП', year=timezone.now().year)

@@ -1251,3 +1251,112 @@ runtests.py 57 OK, manage.py check OK,
 - UI-смоук в браузере (Playwright, `test100500/123456`) по новой калькуляции — **выполнен**
   (2026-12-28): добавление SKU/текста, калькулятор, сохранение и переоткрытие калькуляции,
   ручной курс USD 100 → пересчёт `db`-строк; тестовая калькуляция #4 удалена из локальной БД.
+
+# SESSION — 2026-12-28 (часть 2: срок изготовления, скрытие артикула, предпросмотр КП)
+
+## Что сделано
+
+### Модель и миграция
+- `assemblies.PriceCalculationItem`: `lead_time_value` (PositiveSmallIntegerField,
+  null/blank; 0 — «в наличии»), `lead_time_unit` (`calendar`/`working`, default
+  `calendar`), `hide_article_brand` (Bool, default False).
+- Миграция `assemblies/0013_pricecalculationitem_hide_article_brand_and_more.py`
+  (применена к локальной БД).
+
+### Сервис `assemblies/services/price.py`
+- `lead_time_to_calendar_days(value, unit, start_date)` — рабочие дни Пн–Пт
+  (производственного календаря праздников в проекте нет), 0 → 0.
+- `format_lead_time(value, unit)` — «в наличии» / «5 рабочих дней» /
+  «1 календарный день» (согласование прилагательного); `format_calendar_days(days)`.
+- `build_assembly_price`: у строк `lead_time_value`, `lead_time_unit`,
+  `lead_time_label`, `lead_time_calendar_days`, `hide_article_brand`; общий
+  `lead_time_total_days` (max) и `lead_time_total_label` (календарные дни).
+- `save_price_calculation`: валидация `lead_time_value` (0..9999 → ValueError),
+  нормализация `lead_time_unit`, сохранение `hide_article_brand`.
+- `commercial/services/numbering.py`: `peek_quotation_number()` — следующий номер КП
+  без инкремента (для попапа).
+
+### Предпросмотр КП (JSON) и пакет сертификатов
+- `commercial/services/assembly_quotation_preview.py`:
+  - `OPTION_DEFS` / `DEFAULT_OPTIONS` / `parse_options` — чек-боксы окна настроек:
+    `table_composition`, `lead_time`, `compliance`, `descriptions`, `hide_article`,
+    `specification`, `certificates`;
+  - `build_assembly_quotation_preview(assembly, calculation=None, options=None)`:
+    таблица состава (без цен комплектующих), сроки строк и общий, анализ
+    соответствия (`build_assembly_compliance`), описания компонентов с аксессуарами
+    (`accessory_meta`: purpose/role_label/thread_name + найденный SKU),
+    спецификации (`_extract_spec_rows`, как в docx-КП), группы сертификатов;
+    опция `hide_article` + `hide_article_brand` строк → артикул/бренд не выводятся
+    в таблице, описании и спецификации (строка «Бренд» убирается);
+  - `build_quotation_certificates_zip` — уникальные SKU → `model_line.cert_docs`
+    (is_active) → `MediaVariant(role='email')` → ZIP; имя файла
+    `certificates_assembly_{id}.zip`.
+- API `configurator`:
+  - `GET /api/configurator/assemblies/{id}/quotation/preview/` —
+    `AssemblyQuotationPreviewView` (`SystemObjectPermission`: `configurator.rules:view` ИЛИ `admin.prices:view`), query: `calculation_id` + опции;
+  - `GET /api/configurator/assemblies/{id}/quotation/certificates/` —
+    `AssemblyQuotationCertificatesView` (те же права), 404 если сертификатов нет.
+- Старый `GET .../quotation/` (.docx) оставлен.
+
+### Фронт
+- `PriceCalculationPanel.vue`: колонки «Срок изготовления» (число + селектор
+  календ./раб. дн.) и «Скрыть арт./бренд»; поля в `normalizeItem`, `addSkuRow`,
+  `addTextRow`, `buildItemsPayload`; `normalizeLeadTime`.
+- `QuotationPreviewModal.vue` (новый, `<script setup>`): попап предпросмотра КП,
+  закрывается только по кнопкам (не по клику вне области); панель чек-боксов
+  настроек вида КП; секции таблицы/сроков/анализа/описаний/спецификаций/сертификатов;
+  кнопка скачивания ZIP сертификатов.
+- `ComplexSelectionPage.vue`: вкладка «Формирование КП» — кнопка «Предпросмотр КП»
+  (открывает попап) + прежняя .docx-кнопка.
+- `assemblies/api.js`: `quotationPreview`, `quotationCertificates`.
+
+### Проверено (2026-12-28, часть 2)
+- `python manage.py check` — no issues; `makemigrations --check --dry-run` — No changes.
+- `python configurator/tests/runtests.py` — 127 OK (skipped=1), FAIL/ERROR 0.
+- Новые тесты: сроки (0 → «в наличии», рабочие дни → календарные, общий max),
+  валидация срока, предпросмотр (секции, скрытие артикула/бренда), API предпросмотра,
+  ZIP сертификатов.
+- `cd frontend; npm run build` — ✓ built.
+- Живая проверка: предпросмотр сборки 549 (сроки, 4 спецификации — распределитель
+  28 строк, фитинг 9 строк; описания — 3 порта с фитингами; 1 группа сертификатов),
+  ZIP сертификатов — 481 742 байта, `ТР ТС 012 SMARTA-SV.pdf`.
+
+## Заметки
+- Спецификации КП строятся по шаблону `EquipmentType.spec_template` (приоритет —
+  `model_line.spec_template`, если задан); у SKU 9124/408/303/306 `model_line.spec_template`
+  пуст → работает шаблон `EquipmentType`.
+- Рабочие дни считаются Пн–Пт без праздников — производственного календаря в проекте нет.
+- Пакет сертификатов пока формируется на лету и отдаётся на скачивание; размещение
+  на медиа-сервере с ограниченным сроком — отдельная задача.
+- `hide_article` в предпросмотре использует `hide_article_brand` строк калькуляции;
+  если калькуляция не сохранена — флаги берутся из свежего расчёта (false).
+
+## Правки по ревью (2026-12-28, часть 2)
+
+- **Скрытие артикула/бренда (High):** `sku_description`/`sku_name` при `hide_article=True`
+  всегда прогоняют результат через `_strip_tokens` — ловит бренд, вписанный в шаблон
+  литералом (напр. `Hy-Lock` у SKU 408), и чистит пунктуацию/пробелы. Скан первых 120
+  активных SKU: утечек 0.
+- **Спецификации (High):** при скрытии удаляются строки «Бренд»/«Brand»/«Артикул»/«Код»/«Модель»,
+  а из значений остальных строк вырезаются артикул и бренд (ловит «Серия = RD - Artorq»).
+- **Построчное скрытие (Medium):** таблица использует `_hidden_row_indexes` (по индексу
+  строки), секции по SKU — `_hidden_sku_ids`. Один SKU в двух строках: скрывается только
+  отмеченная.
+- **Анализ соответствия / сертификаты (Medium):** скрытие распространено и на них;
+  в compliance сопоставление идёт через `ComponentRequirement.selected_sku_id`
+  (`selected.id` там — pk объекта-источника, а не SKU).
+- **Права (Medium):** `quotation/preview/` и `quotation/certificates/` —
+  `SystemObjectPermission`, `required_objects=[('configurator.rules','view'),
+  ('admin.prices','view')]`, аноним → 403.
+- **Номер КП (Medium):** `peek_quotation_number` документирован (соответствует
+  `generate_quotation_number(None, None)` — путь docx), в шапке попапа пометка
+  «предварительный номер».
+- **bool (Low):** `_to_bool` в `price.py` — строка «false»/«0» не становится True.
+- **N+1 / O(n²) (Low):** `_build_component_descriptions` грузит SKU/EquipmentType картами,
+  аксессуары раскладываются по пути предка (без вложенного цикла).
+- **Логирование (Low):** ошибки чтения сертификата — `logger.warning`.
+- **Blob-ошибки (Low):** `blobErrorText` в модалке читает JSON из Blob.
+- Проверено: `python configurator/tests/runtests.py` — 132 OK (skipped=1),
+  `python manage.py check` — no issues, `npm run build` — ✓ built.
+- UI-смоук `/selector/complex/549` под `test100500`: попап открывается, настройки/секции
+  работают, ошибок доступа нет.

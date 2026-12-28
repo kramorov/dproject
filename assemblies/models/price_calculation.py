@@ -112,6 +112,10 @@ class PriceCalculationItem(models.Model):
         CALCULATOR = 'calculator', 'Калькулятор'
         MANUAL = 'manual', 'Вручную'
 
+    class LeadTimeUnit(models.TextChoices):
+        CALENDAR = 'calendar', 'календарных дней'
+        WORKING = 'working', 'рабочих дней'
+
     calculation = models.ForeignKey(
         PriceCalculation,
         on_delete=models.CASCADE,
@@ -211,6 +215,25 @@ class PriceCalculationItem(models.Model):
         max_digits=6, decimal_places=3,
         null=True, blank=True,
         verbose_name='Наценка, %',
+    )
+
+    # ── Срок изготовления и скрытие артикула/бренда в КП ──
+    # Число + единица (календарные/рабочие дни). 0 — «в наличии».
+    lead_time_value = models.PositiveSmallIntegerField(
+        null=True, blank=True,
+        verbose_name='Срок изготовления, кол-во',
+        help_text='0 — в наличии; пусто — срок не указан',
+    )
+    lead_time_unit = models.CharField(
+        max_length=10,
+        choices=LeadTimeUnit.choices,
+        default=LeadTimeUnit.CALENDAR,
+        verbose_name='Единица срока изготовления',
+    )
+    hide_article_brand = models.BooleanField(
+        default=False,
+        verbose_name='Скрывать артикул и бренд',
+        help_text='Не выводить {model_code} и {brand} в КП для этой строки',
     )
 
     class Meta:

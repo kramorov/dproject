@@ -25,7 +25,8 @@
 - Сервисы: `fork_assembly()` (глубокое копирование), `fixate()` (закрепление с guard'ом), `materialize_mbom()`, `validate_requirements()`, `get_current_assembly()` / `get_assembly_chain()`.
 - API в **`configurator/api/views.py`**:
   - сборки: `POST/GET /assemblies/`, `GET/PATCH/DELETE /assemblies/{id}/`, `POST .../expand/`, `POST .../fork/`, `POST .../fixate/`, `GET .../bom/`,
-    `POST /assemblies/bulk-delete/`, `GET .../compliance/`, `GET .../price/`, `GET .../quotation/`;
+    `POST /assemblies/bulk-delete/`, `GET .../compliance/`, `GET .../price/`, `GET .../quotation/`,
+    `GET .../quotation/preview/`, `GET .../quotation/certificates/`;
   - компоненты: `GET/PATCH /components/{id}/requirements/`, `POST .../filter/`, `POST .../select/`;
   - схема требований: `GET /equipment-types/{id}/filter-schema/`.
 - **Каскад** (`configurator/services/cascade.py`): `DerivationRule` (теперь с полноценным условием `when`, источником `global/own` и мульти-назначениями `assignments`), `FittingPattern`, `AccessorySlot` (разворачивание аксессуаров из модели распределителя — порты/отверстия КВ).
@@ -87,6 +88,40 @@ SKU → тип цены → валюта; уникальность тройки 
 `PriceDocument` исправлен аналогично: деактивация `is_current` по тройке
 sku × вид цены × валюта, та же семантика дат. Сервис — `price/services/complex_document.py`,
 API — `price/views/complex_document.py`; фронт — вкладка «Установка цен» в админке цен.
+
+**Срок изготовления, скрытие артикула/бренда, предпросмотр КП** (2026-12-28, часть 2):
+- `PriceCalculationItem` (миграция `assemblies/0013_...`): `lead_time_value`
+  (0 → «в наличии», null → не указан), `lead_time_unit` (`calendar`/`working`),
+  `hide_article_brand`. Рабочие дни считаются Пн–Пт (производственного календаря
+  праздников в проекте нет); общий срок — max по строкам в календарных днях
+  (`lead_time_total_days` / `lead_time_total_label`). Формат — `format_lead_time` /
+  `format_calendar_days` (`assemblies/services/price.py`).
+- Предпросмотр КП (для отладки вместо .docx): `commercial/services/assembly_quotation_preview.py`
+  — `build_assembly_quotation_preview(assembly, calculation=None, options=None)` собирает
+  секции по опциям `OPTION_DEFS`: таблица состава (без цен комплектующих), срок
+  изготовления, анализ соответствия, описание компонентов (порты/отверстия → purpose,
+  role_label, thread_name + найденный SKU из `accessory_meta`), спецификация
+  (`_extract_spec_rows`), пакет сертификатов. Скрытие артикула/бренда: опция
+  `hide_article` + `hide_article_brand` строки — артикул/бренд не выводятся в таблице
+  (построчно), описании, спецификации, анализе и сертификатах; `_strip_tokens` ловит
+  бренд, вписанный в шаблон литералом (`Hy-Lock`), и бренд в значении «Серия»;
+  `_to_bool` — «false»/«0» ≠ True.
+- `build_quotation_certificates_zip`: уникальные SKU → активные `cert_docs` серии →
+  email-вариант PDF → ZIP `certificates_assembly_{id}.zip`.
+- API: `GET .../quotation/preview/` (JSON, `calculation_id` + опции) и
+  `GET .../quotation/certificates/` (ZIP) — `SystemObjectPermission`
+  (`configurator.rules:view` ИЛИ `admin.prices:view`), аноним → 403.
+  Номер в предпросмотре — `peek_quotation_number()` (без инкремента, соответствует
+  `generate_quotation_number(None, None)`).
+- Фронт: колонки «Срок изготовления» и «Скрыть арт./бренд» в `PriceCalculationPanel.vue`;
+  попап `QuotationPreviewModal.vue` (закрывается только по кнопкам, панель чек-боксов,
+  кнопка скачивания ZIP сертификатов), кнопка «Предпросмотр КП» на вкладке
+  «Формирование КП».
+- Спецификации КП строятся по шаблону `EquipmentType.spec_template` (приоритет —
+  `model_line.spec_template`).
+- ⏳ Отдельная задача: включить «Цену для КП» / округлённую сумму в форму КП;
+  производственный календарь праздников; размещение пакета сертификатов на медиа-
+  сервере с ограниченным сроком.
 
 Что из прежнего плана **ещё не сделано** — см. раздел «Осталось».
 

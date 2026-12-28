@@ -126,6 +126,8 @@
                 <th>Скидка/наценка, %</th>
                 <th>Цена, {{ data.currency_symbol }}</th>
                 <th>Сумма, {{ data.currency_symbol }}</th>
+                <th>Срок изготовления</th>
+                <th title="Скрывать артикул и бренд в КП">Скрыть арт./бренд</th>
                 <th>Калькулятор</th>
                 <th></th>
               </tr>
@@ -184,6 +186,28 @@
                 </td>
                 <td class="calc-cell">{{ linePrice(item) != null ? fmt(linePrice(item)) : '—' }}</td>
                 <td class="calc-cell">{{ lineSum(item) != null ? fmt(lineSum(item)) : '—' }}</td>
+                <td class="lead-cell">
+                  <input
+                    v-model.number="item.lead_time_value"
+                    type="number" min="0" max="9999" step="1"
+                    class="num-input lead-input"
+                    :placeholder="item.lead_time_value === 0 ? 'в наличии' : ''"
+                    @input="markDirty"
+                    @blur="normalizeLeadTime(item)"
+                  />
+                  <select v-model="item.lead_time_unit" class="lead-unit" @change="markDirty">
+                    <option value="calendar">календ. дн.</option>
+                    <option value="working">раб. дн.</option>
+                  </select>
+                </td>
+                <td class="hide-cell">
+                  <input
+                    v-model="item.hide_article_brand"
+                    type="checkbox"
+                    title="Не выводить артикул и бренд в КП"
+                    @change="markDirty"
+                  />
+                </td>
                 <td class="supplier-cell">
                   <span v-if="item.supplier_price != null" class="supplier-info">
                     {{ fmt(item.supplier_price) }} {{ item.supplier_currency_code || '' }}<template v-if="item.markup_pct != null"> +{{ item.markup_pct }}%</template>
@@ -552,6 +576,11 @@ function normalizeQuantity(item) {
   const q = toNum(item.quantity)
   item.quantity = q == null || q < 0 ? 0 : Math.trunc(q)
 }
+function normalizeLeadTime(item) {
+  const v = toNum(item.lead_time_value)
+  if (v == null) { item.lead_time_value = null; return }
+  item.lead_time_value = Math.max(0, Math.min(9999, Math.trunc(v)))
+}
 function normalizeMoney(item) {
   const v = toNum(item.price_no_discount)
   item.price_no_discount = v == null ? null : round2(v)
@@ -592,6 +621,9 @@ function normalizeItem(it) {
     price_source: it.price_source || 'manual',
     discount_pct: it.discount_pct ?? 0,
     quantity: it.quantity ?? 1,
+    lead_time_value: it.lead_time_value ?? null,
+    lead_time_unit: it.lead_time_unit || 'calendar',
+    hide_article_brand: !!it.hide_article_brand,
   }
 }
 
@@ -703,6 +735,9 @@ function addSkuRow(sku) {
     supplier_currency_id: null,
     supplier_currency_code: null,
     markup_pct: null,
+    lead_time_value: null,
+    lead_time_unit: 'calendar',
+    hide_article_brand: false,
   })
   skuQuery.value = ''
   skuResults.value = []
@@ -733,6 +768,9 @@ function addTextRow() {
     supplier_currency_id: null,
     supplier_currency_code: null,
     markup_pct: null,
+    lead_time_value: null,
+    lead_time_unit: 'calendar',
+    hide_article_brand: false,
   })
   newText.code = ''
   newText.name = ''
@@ -778,6 +816,9 @@ function buildItemsPayload() {
     supplier_price: toNum(it.supplier_price),
     supplier_currency_id: it.supplier_currency_id || null,
     markup_pct: toNum(it.markup_pct),
+    lead_time_value: toNum(it.lead_time_value),
+    lead_time_unit: it.lead_time_unit || 'calendar',
+    hide_article_brand: !!it.hide_article_brand,
   }))
 }
 
@@ -1001,6 +1042,10 @@ defineExpose({ reload, load })
 .base-rub { font-size: 0.7rem; color: #9ca3af; }
 .source-line { font-size: 0.68rem; color: #6b7280; text-align: right; }
 .supplier-cell { display: flex; flex-direction: column; gap: 2px; white-space: nowrap; }
+.lead-cell { white-space: nowrap; }
+.lead-input { width: 64px; }
+.lead-unit { padding: 2px 3px; border: 1px solid #cbd5e1; border-radius: 4px; font-size: 0.72rem; margin-left: 2px; }
+.hide-cell { text-align: center; }
 .supplier-info { font-size: 0.7rem; color: #6b7280; }
 
 .price-total { margin-top: 6px; display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 10px; font-size: 0.95rem; }
