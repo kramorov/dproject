@@ -1,5 +1,7 @@
-<!-- Панель «Расчет цены» сборки: редактируемая таблица, скидки, валюта КП,
-     калькулятор поставщика, сохранение расчётов и запись цен в БД. -->
+<!-- Панель «Расчет цены» сборки: «Калькуляция цены».
+     Редактируемая таблица (SKU и текстовые строки), скидки/наценки, валюта КП,
+     калькулятор поставщика, ручные курсы с пересчётом кросс-курсов,
+     комментарий и «Цена для КП». -->
 <template>
   <div class="price-panel">
     <div v-if="loading" class="hint">Загрузка...</div>
@@ -24,20 +26,24 @@
           </select>
         </label>
         <label class="field">
-          <span>Сохранённый расчёт</span>
+          <span>Сохранённая калькуляция</span>
           <select v-model="selectedCalcId" @change="onCalcSelect">
-            <option :value="null">— Свежий расчёт —</option>
+            <option :value="null">— Новая калькуляция —</option>
             <option v-for="c in data.calculations" :key="c.id" :value="c.id">
-              {{ c.name }} · {{ c.currency_code }} · {{ c.items_count }} поз.
+              {{ c.name }}<template v-if="c.document_date"> от {{ c.document_date }}</template> · {{ c.currency_code }} · {{ c.items_count }} поз.
             </option>
           </select>
         </label>
         <label class="field field-name">
-          <span>Название расчёта</span>
+          <span>Название калькуляции</span>
           <input v-model="calcName" class="calc-name" placeholder="Например, КП для заказчика" />
         </label>
+        <label class="field">
+          <span>Дата калькуляции</span>
+          <input v-model="documentDate" type="date" class="date-input" />
+        </label>
         <button class="btn-primary btn-small" :disabled="saving" @click="saveCalculation">
-          {{ saving ? 'Сохранение...' : '💾 Сохранить расчёт' }}
+          {{ saving ? 'Сохранение...' : '💾 Сохранить калькуляцию' }}
         </button>
         <button
           v-if="data.calculation_id"
@@ -49,6 +55,16 @@
           {{ applying ? 'Формирование...' : '📄 Сформировать документ установки цен' }}
         </button>
       </div>
+
+      <label class="comment-field">
+        <span>Комментарий к формированию цены</span>
+        <textarea
+          v-model="calcComment"
+          rows="2"
+          class="comment-input"
+          placeholder="Например: заложен курс доллара 85, скидка партнёрская..."
+        ></textarea>
+      </label>
 
       <div v-if="documents.length" class="docs-line">
         Документы по сборке:
@@ -64,19 +80,38 @@
         </button>
       </div>
 
-      <div v-if="displayRates.length" class="rates-line">
-        Курсы ЦБ<span v-if="data.rates_date"> на {{ data.rates_date }}</span>:
-        <span v-for="r in displayRates" :key="r.code">{{ r.code }} {{ r.value }}</span>
+      <div v-if="rateCodes.length" class="rates-block">
+        <div class="rates-line">
+          <strong>Курсы<span v-if="data.rates_date"> на {{ data.rates_date }}</span> (₽ за 1 ед.):</strong>
+          <label v-for="code in rateCodes" :key="code" class="rate-field">
+            <span>{{ code }}</span>
+            <input
+              v-model.number="ratesState[code]"
+              type="number" step="0.0001" min="0"
+              class="rate-input"
+              @focus="onRateFocus(code)"
+              @change="onRateChange(code)"
+            />
+          </label>
+          <span v-if="ratesAreManual" class="manual-badge">ручные</span>
+          <button
+            v-if="ratesAreManual"
+            class="btn-ghost btn-small"
+            @click="resetRates"
+          >Сбросить к ЦБ</button>
+        </div>
+        <div class="rates-hint">
+          При изменении курса одной валюты кросс-курсы остальных пересчитываются пропорционально.
+        </div>
       </div>
 
       <div v-if="actionError" class="error-msg">{{ actionError }}</div>
       <div v-if="notice" class="notice-msg">{{ notice }}</div>
 
-      <div v-if="!items.length" class="hint">В сборке нет выбранных позиций с SKU для расчёта.</div>
+      <div v-if="!items.length" class="hint">В сборке нет выбранных позиций — добавьте строку ниже.</div>
       <template v-else>
         <p v-if="noPriceCount" class="warning-msg">
-          У {{ noPriceCount }} позиций нет цены в БД — они включены в таблицу.
-          Укажите цену вручную или через калькулятор.
+          У {{ noPriceCount }} позиций нет цены — укажите цену вручную или через калькулятор.
         </p>
         <div class="table-wrap">
           <table class="price-table">
@@ -86,19 +121,31 @@
                 <th>Артикул</th>
                 <th>Наименование</th>
                 <th>Кол-во</th>
-                <th>Цена из БД, ₽</th>
+                <th>Цена из БД</th>
                 <th>Цена без скидки, {{ data.currency_symbol }}</th>
                 <th>Скидка/наценка, %</th>
                 <th>Цена, {{ data.currency_symbol }}</th>
                 <th>Сумма, {{ data.currency_symbol }}</th>
-                <th>Поставщик</th>
+                <th>Калькулятор</th>
+                <th></th>
               </tr>
             </thead>
             <tbody>
-              <tr v-for="(item, idx) in items" :key="item.n" :class="{ 'no-price': toNum(item.price_no_discount) == null }">
-                <td>{{ item.n }}</td>
-                <td><code>{{ item.code }}</code></td>
-                <td>{{ item.name }}</td>
+              <tr
+                v-for="(item, idx) in items"
+                :key="item._key"
+                :class="{ 'no-price': toNum(item.price_no_discount) == null, 'manual-row': item.is_manual }"
+              >
+                <td>{{ idx + 1 }}</td>
+                <td>
+                  <code v-if="item.kind !== 'text'">{{ item.code }}</code>
+                  <input v-else v-model="item.code" class="text-code-input" placeholder="Артикул" @input="markDirty" />
+                </td>
+                <td>
+                  <span v-if="item.kind !== 'text'">{{ item.name }}</span>
+                  <input v-else v-model="item.name" class="text-name-input" placeholder="Наименование" @input="markDirty" />
+                  <span v-if="item.is_manual" class="manual-badge" title="Строка добавлена вручную">ручная</span>
+                </td>
                 <td>
                   <input
                     v-model.number="item.quantity"
@@ -108,16 +155,23 @@
                     @blur="normalizeQuantity(item)"
                   />
                 </td>
-                <td class="ref-cell">{{ item.base_price_rub != null ? fmt(item.base_price_rub) : '—' }}</td>
+                <td class="ref-cell">
+                  <template v-if="item.kind !== 'text' && toNum(item.base_price) != null">
+                    {{ fmt(item.base_price) }} {{ item.base_currency_code || '' }}
+                    <div v-if="item.base_price_rub != null" class="base-rub">{{ fmt(item.base_price_rub) }} ₽</div>
+                  </template>
+                  <template v-else>—</template>
+                </td>
                 <td>
                   <input
                     v-model.number="item.price_no_discount"
                     type="number" step="0.01"
                     class="num-input"
                     :placeholder="toNum(item.price_no_discount) == null ? 'нет цены' : ''"
-                    @input="markDirty"
+                    @input="onPriceInput(item)"
                     @blur="normalizeMoney(item)"
                   />
+                  <div class="source-line">{{ sourceLabel(item) }}</div>
                 </td>
                 <td>
                   <input
@@ -136,15 +190,71 @@
                   </span>
                   <button class="btn-ghost btn-small" @click="openCalculator(idx)">🧮 Калькулятор</button>
                 </td>
+                <td>
+                  <button
+                    v-if="item.is_manual"
+                    class="btn-ghost btn-small"
+                    title="Удалить ручную строку"
+                    @click="removeRow(idx)"
+                  >✕</button>
+                </td>
               </tr>
             </tbody>
           </table>
         </div>
         <div class="price-total">
-          Итого: <strong>{{ fmt(total) }} {{ data.currency_symbol }}</strong>
+          Итого расчётное: <strong>{{ fmt(total) }} {{ data.currency_symbol }}</strong>
           <span class="positions-count">· позиций: {{ items.length }}</span>
+          <label class="quote-field">
+            <span>Цена для КП, {{ data.currency_symbol }}</span>
+            <input
+              v-model.number="quotePrice"
+              type="number" step="0.01" min="0" max="99999999999999.99"
+              class="num-input"
+              :placeholder="fmt(total)"
+              @input="markDirty"
+              @blur="normalizeQuotePrice"
+            />
+          </label>
+          <span class="quote-effective">
+            = <strong>{{ fmt(quoteEffective) }} {{ data.currency_symbol }}</strong>
+            <template v-if="quotePrice == null"> (по итогу)</template>
+          </span>
         </div>
       </template>
+
+      <div class="add-rows">
+        <div class="add-row">
+          <div class="search-wrap">
+            <input
+              v-model="skuQuery"
+              class="sku-input"
+              placeholder="Добавить SKU: поиск по коду / названию..."
+              @input="onSkuSearch"
+            />
+            <div v-if="skuResults.length" class="search-drop">
+              <div
+                v-for="s in skuResults"
+                :key="s.id"
+                class="search-item"
+                @click="addSkuRow(s)"
+              >
+                <code>{{ s.code }}</code> — {{ s.name }}
+                <span v-if="s.base_price != null" class="search-price">{{ fmt(s.base_price) }} {{ s.base_currency_code || '' }}</span>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="add-row add-text-row">
+          <input v-model="newText.code" class="text-code-input" placeholder="Артикул (необяз.)" />
+          <input v-model="newText.name" class="text-name-input" placeholder="Текстовая строка: наименование / услуга" />
+          <input v-model.number="newText.quantity" type="number" min="0" step="1" class="num-input qty-input" placeholder="Кол-во" />
+          <input v-model.number="newText.price" type="number" step="0.01" class="num-input" placeholder="Цена" />
+          <button class="btn-secondary btn-small" :disabled="!newText.name.trim()" @click="addTextRow">
+            + Добавить текстовую строку
+          </button>
+        </div>
+      </div>
     </template>
 
     <div v-if="calc.open" class="modal-backdrop" @click.self="closeCalculator">
@@ -192,6 +302,10 @@
             </template>
             <div v-else class="hint">Укажите цену поставщика.</div>
           </div>
+          <div class="hint">
+            Значения калькулятора сохраняются вместе со строкой. При изменении курсов цена
+            пересчитается из себестоимости автоматически.
+          </div>
           <div class="calc-actions">
             <button class="btn-primary btn-small" :disabled="!calcResult" @click="applyCalculator">Применить</button>
             <button class="btn-secondary btn-small" @click="closeCalculator">Отмена</button>
@@ -234,6 +348,13 @@ const currencyId = ref(null)
 const varietyId = ref(null)
 const selectedCalcId = ref(null)
 const calcName = ref('')
+const documentDate = ref('')
+const calcComment = ref('')
+const quotePrice = ref(null)
+
+// Действующие курсы калькуляции (редактируемые).
+const ratesState = reactive({})
+const rateFocus = reactive({})
 
 const calc = reactive({ open: false, index: -1 })
 const calcForm = reactive({ supplier_price: null, supplier_currency_id: null, markup_pct: null })
@@ -241,6 +362,14 @@ const calcForm = reactive({ supplier_price: null, supplier_currency_id: null, ma
 // Комплексный документ установки цен: редактор и список по сборке.
 const docEditor = reactive({ open: false, docId: null, initialDoc: null })
 const documents = ref([])
+
+// Добавление строк.
+const skuQuery = ref('')
+const skuResults = ref([])
+const newText = reactive({ code: '', name: '', quantity: 1, price: null })
+let searchTimer = null
+let keySeq = 0
+function nextKey() { keySeq += 1; return 'row-' + keySeq }
 
 function toNum(value) {
   if (value === null || value === undefined || value === '') return null
@@ -259,6 +388,7 @@ function roundHalfUp(x, digits) {
 }
 function round2(x) { return roundHalfUp(x, 2) }
 function round3(x) { return roundHalfUp(x, 3) }
+function round6(x) { return roundHalfUp(x, 6) }
 
 function clampPct(value) {
   const n = toNum(value)
@@ -285,16 +415,138 @@ const total = computed(() => round2(
   items.value.reduce((acc, it) => acc + (lineSum(it) ?? 0), 0)
 ))
 
+const quoteEffective = computed(() => {
+  const q = toNum(quotePrice.value)
+  return q == null ? total.value : round2(q)
+})
+
 const noPriceCount = computed(() => items.value.filter(
   (it) => toNum(it.price_no_discount) == null
 ).length)
 
-const displayRates = computed(() => {
-  const rates = data.value?.rates || {}
-  return Object.entries(rates)
-    .filter(([code]) => code !== 'RUB')
-    .map(([code, value]) => ({ code, value: Number(value) }))
+const rateCodes = computed(() => (
+  Object.keys(ratesState).filter((code) => code !== 'RUB').sort()
+))
+
+const ratesAreManual = computed(() => {
+  const cb = data.value?.cb_rates || {}
+  for (const code of rateCodes.value) {
+    const a = toNum(ratesState[code])
+    const b = toNum(cb[code])
+    if (a == null || b == null || Math.abs(a - b) > 0.000001) return true
+  }
+  return false
 })
+
+function currencyById(id) {
+  return (data.value?.currencies || []).find((c) => c.id === id) || null
+}
+function currencyCode(id) {
+  return currencyById(id)?.code || 'RUB'
+}
+const targetCurrencyCode = computed(() => currencyCode(currencyId.value))
+
+// ── Курсы и пересчёт ───────────────────────────────────────────────────────
+
+function setRates(rates) {
+  for (const key of Object.keys(ratesState)) delete ratesState[key]
+  for (const [code, value] of Object.entries(rates || {})) {
+    ratesState[code] = Number(value)
+  }
+}
+
+function convertAmount(amount, fromCode, toCode, rates) {
+  if (amount == null) return null
+  const from = (fromCode || 'RUB').toUpperCase()
+  const to = (toCode || 'RUB').toUpperCase()
+  if (from === to) return amount
+  const rf = from === 'RUB' ? 1 : Number(rates[from])
+  const rt = to === 'RUB' ? 1 : Number(rates[to])
+  if (!rf || !rt) return null
+  return amount * rf / rt
+}
+
+function computeCalculator(supplierPrice, supplierCode, targetCode, markupPct, rates) {
+  const rSup = supplierCode === 'RUB' ? 1 : Number(rates[supplierCode])
+  const rTgt = targetCode === 'RUB' ? 1 : Number(rates[targetCode])
+  if (!rSup || !rTgt) return null
+  const markup = toNum(markupPct) ?? 0
+  const costRub = supplierPrice * rSup
+  const withMarkupRub = costRub * (1 + markup / 100)
+  return {
+    costRub: round2(costRub),
+    withMarkupRub: round2(withMarkupRub),
+    result: round2(withMarkupRub / rTgt),
+    rSup,
+    rTgt,
+  }
+}
+
+function recalcAllRows() {
+  const target = targetCurrencyCode.value
+  for (const it of items.value) {
+    if (it.kind === 'text') continue
+    if (it.price_source === 'db' && toNum(it.base_price) != null) {
+      const baseCode = it.base_currency_code || 'RUB'
+      const conv = convertAmount(toNum(it.base_price), baseCode, target, ratesState)
+      if (conv != null) it.price_no_discount = round2(conv)
+      const rub = convertAmount(toNum(it.base_price), baseCode, 'RUB', ratesState)
+      if (rub != null) it.base_price_rub = round2(rub)
+    } else if (it.price_source === 'calculator' && toNum(it.supplier_price) != null) {
+      const res = computeCalculator(
+        toNum(it.supplier_price),
+        currencyCode(it.supplier_currency_id),
+        target,
+        it.markup_pct,
+        ratesState,
+      )
+      if (res) it.price_no_discount = res.result
+    }
+  }
+}
+
+function onRateFocus(code) {
+  rateFocus[code] = ratesState[code]
+}
+
+function onRateChange(code) {
+  const oldRate = toNum(rateFocus[code])
+  const newRate = toNum(ratesState[code])
+  if (newRate == null || newRate <= 0) {
+    ratesState[code] = oldRate
+    return
+  }
+  if (oldRate && oldRate > 0 && newRate !== oldRate) {
+    const factor = newRate / oldRate
+    for (const cur of Object.keys(ratesState)) {
+      if (cur === 'RUB' || cur === code) continue
+      ratesState[cur] = round6(Number(ratesState[cur]) * factor)
+    }
+  }
+  ratesState[code] = round6(newRate)
+  recalcAllRows()
+  dirty.value = true
+}
+
+function resetRates() {
+  setRates(data.value?.cb_rates || {})
+  recalcAllRows()
+  dirty.value = true
+}
+
+// ── Источник цены ──────────────────────────────────────────────────────────
+
+function sourceLabel(item) {
+  if (item.kind === 'text') return 'текстовая строка'
+  if (item.price_source === 'db') return 'из БД'
+  if (item.price_source === 'calculator') return 'калькулятор'
+  return 'вручную'
+}
+
+function onPriceInput(item) {
+  item.price_source = 'manual'
+  markDirty()
+}
 
 function normalizeQuantity(item) {
   const q = toNum(item.quantity)
@@ -306,6 +558,10 @@ function normalizeMoney(item) {
 }
 function normalizePct(item) {
   item.discount_pct = round3(clampPct(item.discount_pct))
+}
+function normalizeQuotePrice() {
+  const v = toNum(quotePrice.value)
+  quotePrice.value = v == null ? null : round2(Math.max(0, v))
 }
 
 const dirty = ref(false)
@@ -326,13 +582,30 @@ function errText(e, fallback) {
   return e?.displayMessage || e?.response?.data?.error || fallback
 }
 
+function normalizeItem(it) {
+  const kind = it.kind || (it.sku_id ? 'sku' : 'text')
+  return {
+    ...it,
+    _key: nextKey(),
+    kind,
+    is_manual: !!it.is_manual,
+    price_source: it.price_source || 'manual',
+    discount_pct: it.discount_pct ?? 0,
+    quantity: it.quantity ?? 1,
+  }
+}
+
 function applyData(payload) {
   data.value = payload
-  items.value = (payload.items || []).map((it) => ({ ...it }))
+  items.value = (payload.items || []).map(normalizeItem)
   currencyId.value = payload.currency_id
   varietyId.value = payload.price_variety_id
   selectedCalcId.value = payload.calculation_id ?? null
   calcName.value = payload.name || ''
+  documentDate.value = payload.document_date || ''
+  calcComment.value = payload.comment || ''
+  quotePrice.value = payload.quote_price ?? null
+  setRates(payload.rates || {})
   dirty.value = false
   emit('calculation-change', payload.calculation_id ?? null)
 }
@@ -359,7 +632,6 @@ function reload() {
 
 function onCurrencyOrVarietyChange() {
   if (!confirmDiscard('Смена валюты/вида цены сбросит несохранённые правки — продолжить?')) {
-    // Откатить выбор к данным последнего расчёта.
     currencyId.value = data.value?.currency_id
     varietyId.value = data.value?.price_variety_id
     return
@@ -369,7 +641,7 @@ function onCurrencyOrVarietyChange() {
 }
 
 function onCalcSelect() {
-  if (!confirmDiscard('Смена сохранённого расчёта сбросит несохранённые правки — продолжить?')) {
+  if (!confirmDiscard('Смена калькуляции сбросит несохранённые правки — продолжить?')) {
     selectedCalcId.value = data.value?.calculation_id ?? null
     return
   }
@@ -377,15 +649,131 @@ function onCalcSelect() {
   else load({ currency_id: currencyId.value, price_variety_id: varietyId.value })
 }
 
+// ── Добавление / удаление строк ────────────────────────────────────────────
+
+function onSkuSearch() {
+  clearTimeout(searchTimer)
+  const q = skuQuery.value.trim()
+  if (!q) { skuResults.value = []; return }
+  searchTimer = setTimeout(async () => {
+    try {
+      const params = {
+        q,
+        currency_id: currencyId.value,
+        price_variety_id: varietyId.value,
+      }
+      // Справочная цена считается по курсам калькуляции, если она сохранена.
+      const calcId = data.value?.calculation_id
+      if (calcId) params.calculation_id = calcId
+      const { data: res } = await assembliesApi.priceSkuSearch(props.assemblyId, params)
+      skuResults.value = res.results || []
+    } catch {
+      skuResults.value = []
+    }
+  }, 250)
+}
+
+function addSkuRow(sku) {
+  const target = targetCurrencyCode.value
+  const basePrice = toNum(sku.base_price)
+  const baseCode = sku.base_currency_code || 'RUB'
+  let pnd = null
+  if (basePrice != null) {
+    const conv = convertAmount(basePrice, baseCode, target, ratesState)
+    pnd = conv == null ? null : round2(conv)
+  }
+  const rub = basePrice != null ? convertAmount(basePrice, baseCode, 'RUB', ratesState) : null
+  items.value.push({
+    _key: nextKey(),
+    kind: 'sku',
+    is_manual: true,
+    sku_id: sku.id,
+    code: sku.code,
+    name: sku.name,
+    path: '',
+    quantity: 1,
+    base_price: basePrice,
+    base_currency_id: sku.base_currency_id ?? null,
+    base_currency_code: baseCode,
+    base_price_rub: rub == null ? null : round2(rub),
+    price_no_discount: pnd,
+    price_source: basePrice != null ? 'db' : 'manual',
+    discount_pct: 0,
+    supplier_price: null,
+    supplier_currency_id: null,
+    supplier_currency_code: null,
+    markup_pct: null,
+  })
+  skuQuery.value = ''
+  skuResults.value = []
+  markDirty()
+}
+
+function addTextRow() {
+  const name = newText.name.trim()
+  if (!name) return
+  const price = toNum(newText.price)
+  items.value.push({
+    _key: nextKey(),
+    kind: 'text',
+    is_manual: true,
+    sku_id: null,
+    code: (newText.code || '').trim(),
+    name,
+    path: '',
+    quantity: Math.max(0, Math.trunc(toNum(newText.quantity) ?? 1)),
+    base_price: null,
+    base_currency_id: null,
+    base_currency_code: null,
+    base_price_rub: null,
+    price_no_discount: price == null ? null : round2(price),
+    price_source: 'manual',
+    discount_pct: 0,
+    supplier_price: null,
+    supplier_currency_id: null,
+    supplier_currency_code: null,
+    markup_pct: null,
+  })
+  newText.code = ''
+  newText.name = ''
+  newText.quantity = 1
+  newText.price = null
+  markDirty()
+}
+
+function removeRow(idx) {
+  const item = items.value[idx]
+  if (!item || !item.is_manual) return
+  items.value.splice(idx, 1)
+  markDirty()
+}
+
+// ── Сохранение ─────────────────────────────────────────────────────────────
+
+function buildRatesPayload() {
+  const out = {}
+  for (const code of Object.keys(ratesState)) {
+    if (code === 'RUB') continue
+    const v = toNum(ratesState[code])
+    if (v != null && v > 0) out[code] = v
+  }
+  return out
+}
+
 function buildItemsPayload() {
   return items.value.map((it) => ({
-    sku_id: it.sku_id,
-    code: it.code,
-    name: it.name,
-    path: it.path,
+    kind: it.kind,
+    is_manual: !!it.is_manual,
+    sku_id: it.sku_id || null,
+    code: it.code || '',
+    name: it.name || '',
+    path: it.path || '',
     quantity: Math.max(0, Math.trunc(toNum(it.quantity) ?? 0)),
+    base_price: toNum(it.base_price),
+    base_currency_id: it.base_currency_id || null,
     base_price_rub: toNum(it.base_price_rub),
     price_no_discount: toNum(it.price_no_discount),
+    price_source: it.price_source || 'manual',
     discount_pct: round3(clampPct(it.discount_pct)),
     supplier_price: toNum(it.supplier_price),
     supplier_currency_id: it.supplier_currency_id || null,
@@ -401,15 +789,27 @@ async function saveCalculation() {
     const payload = {
       calculation_id: data.value?.calculation_id || null,
       name: calcName.value,
+      document_date: documentDate.value || null,
+      comment: calcComment.value,
       currency_id: currencyId.value,
       price_variety_id: varietyId.value,
+      quote_price: toNum(quotePrice.value),
       items: buildItemsPayload(),
+    }
+    // Ручные курсы отправляем, если они отличаются от снимка ЦБ или сбрасываем
+    // ручные к ЦБ. Если поменялась дата калькуляции без ручных курсов —
+    // не шлём: бэкенд подтянет курсы ЦБ на новую дату.
+    const dateChanged = documentDate.value !== (data.value?.document_date || '')
+    if (ratesAreManual.value || (data.value?.rates_manual && !dateChanged)) {
+      payload.rates = buildRatesPayload()
     }
     const { data: saved } = await assembliesApi.savePriceCalculation(props.assemblyId, payload)
     applyData(saved)
-    notice.value = `Расчёт сохранён (#${saved.calculation_id})`
+    notice.value = `Калькуляция сохранена (#${saved.calculation_id})`
+    return true
   } catch (e) {
-    actionError.value = errText(e, 'Не удалось сохранить расчёт')
+    actionError.value = errText(e, 'Не удалось сохранить калькуляцию')
+    return false
   } finally {
     saving.value = false
   }
@@ -418,7 +818,7 @@ async function saveCalculation() {
 async function deleteCalculation() {
   const id = data.value?.calculation_id
   if (!id) return
-  if (typeof window !== 'undefined' && !window.confirm('Удалить сохранённый расчёт?')) return
+  if (typeof window !== 'undefined' && !window.confirm('Удалить сохранённую калькуляцию?')) return
   actionError.value = ''
   notice.value = ''
   deleting.value = true
@@ -426,9 +826,9 @@ async function deleteCalculation() {
     await assembliesApi.deletePriceCalculation(props.assemblyId, { calculation_id: id })
     selectedCalcId.value = null
     await load({ currency_id: currencyId.value, price_variety_id: varietyId.value })
-    notice.value = 'Расчёт удалён'
+    notice.value = 'Калькуляция удалена'
   } catch (e) {
-    actionError.value = errText(e, 'Не удалось удалить расчёт')
+    actionError.value = errText(e, 'Не удалось удалить калькуляцию')
   } finally {
     deleting.value = false
   }
@@ -449,17 +849,14 @@ async function makePriceDocument() {
   notice.value = ''
   applying.value = true
   try {
+    // Документ строится из сохранённой калькуляции — сначала сохраняем.
+    if (dirty.value || !data.value?.calculation_id) {
+      const ok = await saveCalculation()
+      if (!ok) return
+    }
     const payload = {
-      name: calcName.value || undefined,
-      calculation_id: data.value?.calculation_id || undefined,
-      currency_id: currencyId.value,
-      price_variety_id: varietyId.value,
-      items: buildItemsPayload().map((it) => ({
-        sku_id: it.sku_id,
-        price_no_discount: it.price_no_discount,
-        supplier_price: it.supplier_price,
-        supplier_currency_id: it.supplier_currency_id,
-      })),
+      calculation_id: data.value.calculation_id,
+      document_date: documentDate.value || undefined,
     }
     const { data: doc } = await assembliesApi.priceDocument(props.assemblyId, payload)
     docEditor.initialDoc = doc
@@ -488,18 +885,12 @@ function closeDocument() {
 
 function onDocumentChanged() {
   loadDocuments()
-  // После проведения/отмены могла измениться цена из БД — обновляем расчёт,
-  // но не стираем несохранённые правки пользователя в таблице.
-  if (!dirty.value) reload()
+  // После проведения/отмены перечитываем сохранённую калькуляцию (её снимок
+  // не перезаписывается ценами из БД), если нет несохранённых правок.
+  if (!dirty.value && selectedCalcId.value) reload()
 }
 
-function currencyById(id) {
-  return (data.value?.currencies || []).find((c) => c.id === id) || null
-}
-function currencyCode(id) {
-  return currencyById(id)?.code || 'RUB'
-}
-const targetCurrencyCode = computed(() => currencyCode(currencyId.value))
+// ── Калькулятор ────────────────────────────────────────────────────────────
 
 const calcItem = computed(() => (
   calc.index >= 0 && items.value[calc.index] ? items.value[calc.index] : {}
@@ -508,25 +899,13 @@ const calcItem = computed(() => (
 const calcResult = computed(() => {
   const supplierPrice = toNum(calcForm.supplier_price)
   if (supplierPrice == null) return null
-  const rates = data.value?.rates || {}
   const supCode = currencyCode(calcForm.supplier_currency_id)
   const targetCode = targetCurrencyCode.value
-  const rSup = supCode === 'RUB' ? 1 : Number(rates[supCode])
-  const rTgt = targetCode === 'RUB' ? 1 : Number(rates[targetCode])
-  if (!rSup || !rTgt) return null
-  const markup = toNum(calcForm.markup_pct) ?? 0
-  const costRub = supplierPrice * rSup
-  const withMarkupRub = costRub * (1 + markup / 100)
-  const result = round2(withMarkupRub / rTgt)
-  return {
-    costRub: round2(costRub),
-    withMarkupRub: round2(withMarkupRub),
-    result,
-    supCode,
-    targetCode,
-    rSup,
-    rTgt,
-  }
+  const res = computeCalculator(
+    supplierPrice, supCode, targetCode, calcForm.markup_pct, ratesState,
+  )
+  if (!res) return null
+  return { ...res, supCode, targetCode }
 })
 
 function openCalculator(index) {
@@ -554,6 +933,7 @@ function applyCalculator() {
   item.supplier_currency_code = currencyCode(calcForm.supplier_currency_id)
   item.markup_pct = markup == null ? null : round3(markup)
   item.price_no_discount = res.result
+  item.price_source = 'calculator'
   dirty.value = true
   calc.open = false
 }
@@ -562,6 +942,12 @@ onMounted(() => { load(); loadDocuments() })
 watch(() => props.assemblyId, (id) => { if (id) { load(); loadDocuments() } })
 watch(calcName, (v) => {
   if (data.value && v !== (data.value.name || '')) dirty.value = true
+})
+watch(calcComment, (v) => {
+  if (data.value && v !== (data.value.comment || '')) dirty.value = true
+})
+watch(documentDate, (v) => {
+  if (data.value && v !== (data.value.document_date || '')) dirty.value = true
 })
 
 defineExpose({ reload, load })
@@ -575,8 +961,18 @@ defineExpose({ reload, load })
 .field select, .field input { padding: 4px 6px; border: 1px solid #cbd5e1; border-radius: 4px; font-size: 0.82rem; background: #fff; }
 .field-name { flex: 1 1 180px; min-width: 160px; }
 .calc-name { padding: 5px 8px; border: 1px solid #cbd5e1; border-radius: 4px; font-size: 0.82rem; }
+.date-input { padding: 4px 6px; border: 1px solid #cbd5e1; border-radius: 4px; font-size: 0.82rem; }
 
-.rates-line { font-size: 0.75rem; color: #6b7280; display: flex; gap: 10px; flex-wrap: wrap; }
+.comment-field { display: flex; flex-direction: column; gap: 2px; font-size: 0.78rem; color: #555; }
+.comment-input { width: 100%; box-sizing: border-box; padding: 6px 8px; border: 1px solid #cbd5e1; border-radius: 4px; font-size: 0.82rem; font-family: inherit; resize: vertical; }
+
+.rates-block { display: flex; flex-direction: column; gap: 2px; }
+.rates-line { font-size: 0.8rem; color: #334155; display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+.rates-hint { font-size: 0.72rem; color: #6b7280; }
+.rate-field { display: inline-flex; align-items: center; gap: 4px; }
+.rate-input { width: 90px; padding: 2px 4px; border: 1px solid #cbd5e1; border-radius: 4px; font-size: 0.78rem; text-align: right; }
+.manual-badge { display: inline-block; margin-left: 4px; padding: 0 5px; border-radius: 8px; background: #fef3c7; color: #92400e; font-size: 0.68rem; }
+
 .docs-line { font-size: 0.78rem; color: #475569; display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
 .doc-chip { padding: 2px 8px; border: 1px solid #cbd5e1; border-radius: 10px; background: #f8fafc; cursor: pointer; font-size: 0.74rem; color: #334155; }
 .doc-chip:hover { background: #eef2ff; border-color: #93c5fd; }
@@ -593,21 +989,38 @@ defineExpose({ reload, load })
 .price-table th, .price-table td { border: 1px solid #e5e7eb; padding: 4px 6px; text-align: left; vertical-align: middle; }
 .price-table th { background: #f9fafb; font-weight: 600; white-space: nowrap; }
 .price-table tr.no-price td { background: #fffaf0; }
+.price-table tr.manual-row td:first-child { box-shadow: inset 3px 0 0 #93c5fd; }
 
 .num-input { width: 100px; padding: 3px 5px; border: 1px solid #cbd5e1; border-radius: 4px; font-size: 0.78rem; text-align: right; }
 .qty-input { width: 64px; }
 .pct-input { width: 84px; }
+.text-code-input { width: 110px; padding: 3px 5px; border: 1px solid #cbd5e1; border-radius: 4px; font-size: 0.78rem; }
+.text-name-input { width: 260px; padding: 3px 5px; border: 1px solid #cbd5e1; border-radius: 4px; font-size: 0.78rem; }
 .calc-cell { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .ref-cell { color: #6b7280; text-align: right; white-space: nowrap; }
+.base-rub { font-size: 0.7rem; color: #9ca3af; }
+.source-line { font-size: 0.68rem; color: #6b7280; text-align: right; }
 .supplier-cell { display: flex; flex-direction: column; gap: 2px; white-space: nowrap; }
 .supplier-info { font-size: 0.7rem; color: #6b7280; }
 
-.price-total { margin-top: 6px; text-align: right; font-size: 0.95rem; }
-.positions-count { color: #6b7280; font-size: 0.8rem; margin-left: 6px; }
+.price-total { margin-top: 6px; display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 10px; font-size: 0.95rem; }
+.positions-count { color: #6b7280; font-size: 0.8rem; }
+.quote-field { display: inline-flex; align-items: center; gap: 6px; font-size: 0.82rem; color: #334155; }
+.quote-effective { font-size: 0.88rem; }
+
+.add-rows { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; padding-top: 8px; border-top: 1px dashed #e5e7eb; }
+.add-row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.search-wrap { position: relative; flex: 1 1 320px; min-width: 240px; }
+.sku-input { width: 100%; box-sizing: border-box; padding: 4px 6px; border: 1px solid #cbd5e1; border-radius: 4px; font-size: 0.82rem; }
+.search-drop { position: absolute; top: 100%; left: 0; right: 0; background: #fff; border: 1px solid #cbd5e1; border-radius: 4px; max-height: 220px; overflow-y: auto; z-index: 10; box-shadow: 0 4px 12px rgba(0,0,0,.1); }
+.search-item { padding: 5px 8px; cursor: pointer; font-size: 0.78rem; display: flex; gap: 6px; align-items: baseline; }
+.search-item:hover { background: #eff6ff; }
+.search-price { margin-left: auto; color: #6b7280; font-size: 0.72rem; white-space: nowrap; }
 
 .btn-primary { padding: 6px 14px; background: #2563eb; color: #fff; border: none; border-radius: 5px; cursor: pointer; font-size: 0.82rem; }
 .btn-primary:disabled { opacity: 0.6; cursor: not-allowed; }
 .btn-secondary { padding: 6px 12px; background: #eee; color: #333; border: 1px solid #ccc; border-radius: 5px; cursor: pointer; font-size: 0.82rem; }
+.btn-secondary:disabled { opacity: 0.6; cursor: not-allowed; }
 .btn-ghost { padding: 4px 8px; border: 1px solid #cbd5e1; border-radius: 5px; background: #f8fafc; color: #334155; cursor: pointer; font-size: 0.75rem; }
 .btn-ghost:hover { background: #eef2ff; border-color: #93c5fd; }
 .btn-small { padding: 4px 10px; font-size: 0.78rem; }

@@ -166,10 +166,11 @@ POST   /api/configurator/assemblies/{id}/expand/
 GET    /api/configurator/assemblies/{id}/bom/
 GET    /api/configurator/assemblies/{id}/compliance/  # анализ соответствия
 GET    /api/configurator/assemblies/{id}/price/       # расчёт цены (query: calculation_id, currency_id, price_variety_id)
-POST   /api/configurator/assemblies/{id}/price-calculations/  # сохранить расчёт цены
-DELETE /api/configurator/assemblies/{id}/price-calculations/  # удалить сохранённый расчёт
+POST   /api/configurator/assemblies/{id}/price-calculations/  # сохранить калькуляцию цены (права: configurator.rules ИЛИ admin.prices, edit)
+DELETE /api/configurator/assemblies/{id}/price-calculations/  # удалить сохранённую калькуляцию
+GET    /api/configurator/assemblies/{id}/price/sku-search/?q=&currency_id=&price_variety_id=[&calculation_id=]  # поиск SKU для ручных строк (курсы калькуляции, если задан calculation_id)
 POST   /api/configurator/assemblies/{id}/price/apply/  # записать цены в PriceHistory (право admin.prices)
-POST   /api/configurator/assemblies/{id}/price-document/  # сформировать ComplexPriceDocument из расчёта
+POST   /api/configurator/assemblies/{id}/price-document/  # сформировать ComplexPriceDocument из расчёта (configurator.rules ИЛИ admin.prices, edit)
 GET    /api/configurator/assemblies/{id}/quotation/   # КП (.docx; query: calculation_id)
 
 # Админка цен (price): комплексные документы установки цен

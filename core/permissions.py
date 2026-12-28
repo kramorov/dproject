@@ -17,12 +17,12 @@ class SystemObjectPermission(BasePermission):
             permission_classes = [IsAuthenticated, SystemObjectPermission]
             required_object = 'admin.customers'
             required_action = 'view'
+
+    Либо «любое из» нескольких прав:
+        required_objects = [('admin.prices', 'edit'), ('configurator.rules', 'edit')]
     """
 
-    def has_permission(self, request, view):
-        obj = getattr(view, 'required_object', None)
-        action = getattr(view, 'required_action', 'view')
-
+    def _has_object_perm(self, request, obj, action):
         if obj is None:
             return True  # Not a system-protected endpoint
 
@@ -45,6 +45,17 @@ class SystemObjectPermission(BasePermission):
             return False
 
         return profile.has_system_perm(obj, action)
+
+    def has_permission(self, request, view):
+        required_objects = getattr(view, 'required_objects', None)
+        if required_objects:
+            return any(
+                self._has_object_perm(request, obj, action or 'view')
+                for obj, action in required_objects
+            )
+        obj = getattr(view, 'required_object', None)
+        action = getattr(view, 'required_action', 'view')
+        return self._has_object_perm(request, obj, action)
 
 
 class OrgSectionPermission(BasePermission):

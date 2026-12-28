@@ -28,6 +28,7 @@ from rest_framework.permissions import AllowAny
 from django.http import HttpResponse
 from rest_framework import status
 from django.db import models
+from django.db.models import Q
 from django.shortcuts import get_object_or_404
 
 from core.permissions import SystemObjectPermission
@@ -284,18 +285,26 @@ class AssemblyPriceCalculationView(APIView):
     """
 
     permission_classes = [SystemObjectPermission]
-    required_object = 'configurator.rules'
-    required_action = 'edit'
+    # Цепочка «калькуляция → документ установки цен»: доступна и правилам
+    # конфигуратора, и администраторам цен — иначе сохранение и формирование
+    # документа расходятся по правам (фронт сохраняет калькуляцию перед
+    # формированием документа).
+    required_objects = [
+        ('configurator.rules', 'edit'),
+        ('admin.prices', 'edit'),
+    ]
 
     def post(self, request, pk):
         assembly = get_object_or_404(AssemblyRequirements, pk=pk)
+        raw_calc_id = request.data.get('calculation_id')
+        is_update = raw_calc_id not in (None, '')
         try:
             calc = save_price_calculation(assembly, request.data, user=request.user)
         except ValueError as exc:
             return Response({'error': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
         return Response(
             build_assembly_price(assembly, calculation=calc),
-            status=status.HTTP_201_CREATED,
+            status=status.HTTP_200_OK if is_update else status.HTTP_201_CREATED,
         )
 
     def delete(self, request, pk):
@@ -353,8 +362,10 @@ class AssemblyPriceDocumentView(APIView):
     """
 
     permission_classes = [SystemObjectPermission]
-    required_object = 'admin.prices'
-    required_action = 'edit'
+    required_objects = [
+        ('admin.prices', 'edit'),
+        ('configurator.rules', 'edit'),
+    ]
 
     def post(self, request, pk):
         from price.services.complex_document import (
@@ -368,6 +379,78 @@ class AssemblyPriceDocumentView(APIView):
         except ValueError as exc:
             return Response({'error': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
         return Response(serialize_document(doc), status=status.HTTP_201_CREATED)
+
+
+class AssemblyPriceSkuSearchView(APIView):
+    """GET /api/configurator/assemblies/{id}/price/sku-search/?q=...
+
+    Поиск активных SKU по коду/названию для ручного добавления строки в
+    калькуляцию. Если переданы currency_id и price_variety_id, возвращает
+    также справочную цену из БД (в валюте источника и в RUB).
+    """
+
+    permission_classes = [SystemObjectPermission]
+    required_objects = [
+        ('configurator.rules', 'view'),
+        ('admin.prices', 'view'),
+    ]
+
+    def get(self, request, pk):
+        from assemblies.services.price import (
+            _rates_from_json,
+            get_latest_rates,
+            lookup_prices,
+        )
+        from price.models import Currency, PriceVariety
+        from sku.models import SKU
+
+        get_object_or_404(AssemblyRequirements, pk=pk)
+        q = (request.query_params.get('q') or '').strip()
+        if not q:
+            return Response({'results': []})
+        try:
+            currency_id = _int_param(request.query_params.get('currency_id'))
+            variety_id = _int_param(request.query_params.get('price_variety_id'))
+            calc_id = _int_param(request.query_params.get('calculation_id'))
+        except ValueError as exc:
+            return Response({'error': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+
+        qs = (SKU.objects
+              .filter(is_active=True)
+              .filter(Q(code__icontains=q) | Q(name__icontains=q))
+              .order_by('code')[:20])
+        skus = list(qs)
+        currency = Currency.objects.filter(pk=currency_id).first() if currency_id else None
+        variety = PriceVariety.objects.filter(pk=variety_id).first() if variety_id else None
+        prices = {}
+        if skus and currency is not None and variety is not None:
+            rates = None
+            if calc_id:
+                from assemblies.models import PriceCalculation
+
+                calculation = PriceCalculation.objects.filter(
+                    pk=calc_id, assembly_id=pk,
+                ).first()
+                if calculation is not None:
+                    rates = _rates_from_json(calculation.exchange_rates)
+            if not rates:
+                _, rates = get_latest_rates()
+            prices = lookup_prices([s.id for s in skus], variety, currency, rates)
+
+        results = []
+        for s in skus:
+            price = prices.get(s.id) or {}
+            results.append({
+                'id': s.id,
+                'code': s.code,
+                'name': s.name,
+                'base_price': price.get('base_price'),
+                'base_currency_id': price.get('base_currency_id'),
+                'base_currency_code': price.get('base_currency_code'),
+                'base_price_rub': price.get('base_price_rub'),
+                'price_no_discount': price.get('price_no_discount'),
+            })
+        return Response({'results': results})
 
 
 class AssemblyExpandView(APIView):

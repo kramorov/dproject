@@ -530,6 +530,452 @@ class PriceServiceTest(_ComplianceBase):
         resp = client.get(f'/api/configurator/assemblies/{a.id}/quotation/?calculation_id=abc')
         self.assertEqual(resp.status_code, 400)
 
+    # ── Калькуляция: ручные строки, комментарий, цена для КП, курсы ──
+
+    def test_calculation_manual_rows_and_assembly_row_protection(self):
+        sku = self._sku('__calc-assembly-sku', 'Из сборки')
+        extra = self._sku('__calc-extra-sku', 'Добавленный SKU')
+        a = self._assembly_with_skus(sku)
+        data = build_assembly_price(a)
+        calc = save_price_calculation(a, {
+            'name': 'С ручными строками',
+            'comment': 'Доставка и монтаж отдельно',
+            'quote_price': 9999.5,
+            'currency_id': data['currency_id'],
+            'price_variety_id': data['price_variety_id'],
+            'items': [
+                {'sku_id': sku.id, 'price_no_discount': 100, 'quantity': 1},
+                {'kind': 'sku', 'sku_id': extra.id, 'price_no_discount': 200, 'quantity': 2},
+                {'kind': 'text', 'name': 'Доставка', 'quantity': 1,
+                 'price_no_discount': 500, 'discount_pct': 10},
+            ],
+        })
+        saved = build_assembly_price(a, calculation=calc)
+        self.assertEqual(saved['comment'], 'Доставка и монтаж отдельно')
+        self.assertEqual(saved['quote_price'], 9999.5)
+        self.assertEqual(saved['quote_price_effective'], 9999.5)
+        self.assertEqual(saved['document_date'], calc.document_date.isoformat())
+        kinds = [(it['kind'], it['is_manual'], it['sku_id'], it['name']) for it in saved['items']]
+        self.assertEqual(kinds[0][0], 'sku')
+        self.assertFalse(kinds[0][1])              # строка сборки не ручная
+        self.assertTrue(kinds[1][1])               # добавленный SKU — ручной
+        self.assertEqual(kinds[1][2], extra.id)
+        self.assertEqual(kinds[2], ('text', True, None, 'Доставка'))
+        text_row = saved['items'][2]
+        self.assertEqual(text_row['price'], 450.0)   # 500 * (1 - 0.10)
+        self.assertEqual(saved['total'], 950.0)      # 100 + 400 + 450
+
+        # Нельзя удалить строку из сборки.
+        with self.assertRaises(ValueError) as ctx:
+            save_price_calculation(a, {
+                'calculation_id': calc.id,
+                'currency_id': data['currency_id'],
+                'items': [
+                    {'kind': 'sku', 'sku_id': extra.id, 'price_no_discount': 200},
+                    {'kind': 'text', 'name': 'Доставка', 'price_no_discount': 500},
+                ],
+            })
+        self.assertIn('Нельзя удалить строки из сборки', str(ctx.exception))
+
+        # Ручные строки удалить можно.
+        save_price_calculation(a, {
+            'calculation_id': calc.id,
+            'currency_id': data['currency_id'],
+            'items': [{'sku_id': sku.id, 'price_no_discount': 100, 'quantity': 1}],
+        })
+        saved = build_assembly_price(a, calculation=calc)
+        self.assertEqual(len(saved['items']), 1)
+
+        # Текстовая строка без наименования — ошибка.
+        with self.assertRaises(ValueError):
+            save_price_calculation(a, {
+                'currency_id': data['currency_id'],
+                'items': [
+                    {'kind': 'sku', 'sku_id': sku.id, 'price_no_discount': 100},
+                    {'kind': 'text', 'name': '   ', 'price_no_discount': 10},
+                ],
+            })
+
+    def test_first_save_cannot_drop_assembly_row(self):
+        from assemblies.models import PriceCalculation
+
+        sku = self._sku('__calc-first-drop-sku', 'Из сборки')
+        extra = self._sku('__calc-first-drop-extra', 'Добавленный')
+        a = self._assembly_with_skus(sku)
+        data = build_assembly_price(a)
+        with self.assertRaises(ValueError) as ctx:
+            save_price_calculation(a, {
+                'currency_id': data['currency_id'],
+                'items': [{'kind': 'sku', 'sku_id': extra.id, 'price_no_discount': 10}],
+            })
+        self.assertIn('Нельзя удалить строки из сборки', str(ctx.exception))
+        self.assertFalse(PriceCalculation.objects.filter(assembly=a).exists())
+
+    def test_assembly_row_cannot_be_marked_manual_by_client(self):
+        sku = self._sku('__calc-spoof-sku', 'Из сборки')
+        a = self._assembly_with_skus(sku)
+        data = build_assembly_price(a)
+        calc = save_price_calculation(a, {
+            'currency_id': data['currency_id'],
+            'items': [{
+                'kind': 'sku', 'sku_id': sku.id, 'is_manual': True,
+                'price_no_discount': 100, 'quantity': 1,
+            }],
+        })
+        saved = build_assembly_price(a, calculation=calc)
+        self.assertFalse(saved['items'][0]['is_manual'])
+        # Клиентский is_manual не должен позволять удалить строку сборки.
+        with self.assertRaises(ValueError):
+            save_price_calculation(a, {
+                'calculation_id': calc.id,
+                'currency_id': data['currency_id'],
+                'items': [],
+            })
+
+    def test_quote_price_too_large_raises_value_error(self):
+        sku = self._sku('__calc-quote-max-sku', 'Цена для КП')
+        a = self._assembly_with_skus(sku)
+        data = build_assembly_price(a)
+        with self.assertRaises(ValueError) as ctx:
+            save_price_calculation(a, {
+                'currency_id': data['currency_id'],
+                'quote_price': '99999999999999999',
+                'items': [{'sku_id': sku.id, 'price_no_discount': 100}],
+            })
+        self.assertIn('слишком', str(ctx.exception))
+
+    def test_saved_calculation_ignores_later_db_price_changes(self):
+        from price.models import Currency, PriceHistory, PriceVariety
+        sku = self._sku('__calc-db-ref-sku', 'Справочная цена')
+        a = self._assembly_with_skus(sku)
+        rub = Currency.objects.filter(code='RUB').first()
+        retail = PriceVariety.objects.filter(code='rrp-with-vat').first()
+        if not (rub and retail):
+            self.skipTest('нет справочников валют/видов цен')
+        PriceHistory.objects.create(
+            sku=sku, price_variety=retail, currency=rub, price=1000,
+            is_current=True, is_active=True,
+        )
+        data = build_assembly_price(a, price_variety=retail)
+        item = data['items'][0]
+        self.assertEqual(item['price_no_discount'], 1000.0)
+        self.assertEqual(item['price_source'], 'db')
+        self.assertEqual(item['base_price'], 1000.0)
+        self.assertEqual(item['base_currency_code'], 'RUB')
+
+        calc = save_price_calculation(a, {
+            'name': 'Фиксация',
+            'currency_id': data['currency_id'],
+            'price_variety_id': data['price_variety_id'],
+            'items': [{
+                'kind': 'sku', 'sku_id': sku.id,
+                'base_price': 1000, 'base_currency_id': rub.id,
+                'price_source': 'db', 'price_no_discount': 1000,
+                'discount_pct': 10, 'quantity': 2,
+                'supplier_price': 50, 'supplier_currency_id': rub.id,
+                'markup_pct': 20,
+            }],
+        })
+        # Цена в БД изменилась после фиксации калькуляции.
+        PriceHistory.objects.filter(sku=sku, price_variety=retail).update(is_current=False)
+        PriceHistory.objects.create(
+            sku=sku, price_variety=retail, currency=rub, price=1500,
+            is_current=True, is_active=True,
+        )
+        saved = build_assembly_price(a, calculation=calc)
+        it = saved['items'][0]
+        self.assertEqual(it['price_no_discount'], 1000.0)
+        self.assertEqual(it['base_price'], 1000.0)
+        self.assertEqual(it['discount_pct'], 10.0)
+        self.assertEqual(it['price'], 900.0)
+        self.assertEqual(it['supplier_price'], 50.0)
+        self.assertEqual(it['markup_pct'], 20.0)
+        self.assertEqual(it['price_source'], 'db')
+        self.assertEqual(saved['total'], 1800.0)
+
+    def test_manual_rates_cross_conversion_and_recompute(self):
+        from datetime import date
+        from price.models import Currency, ExchangeRate, PriceVariety
+        sku_db = self._sku('__calc-rate-db-sku', 'Валютная из БД')
+        sku_calc = self._sku('__calc-rate-calc-sku', 'Через калькулятор')
+        sku_man = self._sku('__calc-rate-man-sku', 'Вручную')
+        a = self._assembly_with_skus(sku_db, sku_calc, sku_man)
+        rub = Currency.objects.filter(code='RUB').first()
+        usd = Currency.objects.filter(code='USD').first()
+        eur = Currency.objects.filter(code='EUR').first()
+        if not (rub and usd and eur):
+            self.skipTest('нет валют RUB/USD/EUR')
+        ExchangeRate.objects.update_or_create(
+            currency='USD', date=date(2030, 1, 1), defaults={'rate': 80, 'nominal': 1},
+        )
+        ExchangeRate.objects.update_or_create(
+            currency='EUR', date=date(2030, 1, 1), defaults={'rate': 90, 'nominal': 1},
+        )
+        calc = save_price_calculation(a, {
+            'name': 'С ручным курсом',
+            'document_date': '2030-01-01',
+            'currency_id': rub.id,
+            'price_variety_id': PriceVariety.objects.filter(code='rrp-with-vat').first().id,
+            'rates': {'USD': 100},
+            'items': [
+                {'kind': 'sku', 'sku_id': sku_db.id,
+                 'base_price': 100, 'base_currency_id': usd.id,
+                 'base_price_rub': 8000,
+                 'price_source': 'db', 'price_no_discount': 8000, 'quantity': 1},
+                {'kind': 'sku', 'sku_id': sku_calc.id,
+                 'supplier_price': 10, 'supplier_currency_id': usd.id,
+                 'markup_pct': 20, 'price_source': 'calculator',
+                 'price_no_discount': 960, 'quantity': 1},
+                {'kind': 'sku', 'sku_id': sku_man.id,
+                 'price_source': 'manual', 'price_no_discount': 500, 'quantity': 2},
+            ],
+        })
+        saved = build_assembly_price(a, calculation=calc)
+        # Снимок ЦБ отдельно, действующие курсы — с ручным USD.
+        self.assertAlmostEqual(saved['cb_rates']['USD'], 80.0, places=4)
+        self.assertAlmostEqual(saved['cb_rates']['EUR'], 90.0, places=4)
+        self.assertAlmostEqual(saved['rates']['USD'], 100.0, places=4)
+        self.assertAlmostEqual(saved['rates']['EUR'], 112.5, places=4)  # 90 * 100/80
+        self.assertTrue(saved['rates_manual'])
+
+        it_db, it_calc, it_man = saved['items']
+        self.assertEqual(it_db['price_no_discount'], 10000.0)   # 100 USD * 100
+        self.assertEqual(it_calc['price_no_discount'], 1200.0)  # 10 USD * 100 * 1.2
+        self.assertEqual(it_man['price_no_discount'], 500.0)    # ручная не пересчиталась
+        self.assertEqual(saved['total'], 12200.0)                # 10000 + 1200 + 1000
+
+        # Без ручных курсов (как они есть в ЦБ на дату) — флаг снимается.
+        calc2 = save_price_calculation(a, {
+            'calculation_id': calc.id,
+            'currency_id': rub.id,
+            'price_variety_id': calc.price_variety_id,
+            'rates': {'USD': 80, 'EUR': 90},
+            'items': [
+                {'kind': 'sku', 'sku_id': sku_db.id,
+                 'base_price': 100, 'base_currency_id': usd.id,
+                 'price_source': 'db', 'quantity': 1},
+                {'kind': 'sku', 'sku_id': sku_calc.id,
+                 'supplier_price': 10, 'supplier_currency_id': usd.id,
+                 'markup_pct': 20, 'price_source': 'calculator', 'quantity': 1},
+                {'kind': 'sku', 'sku_id': sku_man.id,
+                 'price_source': 'manual', 'price_no_discount': 500, 'quantity': 2},
+            ],
+        })
+        saved2 = build_assembly_price(a, calculation=calc2)
+        self.assertAlmostEqual(saved2['rates']['USD'], 80.0, places=4)
+        self.assertFalse(saved2['rates_manual'])
+        self.assertEqual(saved2['items'][0]['price_no_discount'], 8000.0)
+        self.assertEqual(saved2['items'][1]['price_no_discount'], 960.0)
+
+    def test_document_built_from_calculation_skips_text_rows(self):
+        from price.models import Currency, PriceVariety
+        from price.services.complex_document import build_document_from_assembly
+        sku = self._sku('__calc-doc-sku', 'В документ')
+        a = self._assembly_with_skus(sku)
+        rub = Currency.objects.filter(code='RUB').first()
+        retail = PriceVariety.objects.filter(code='rrp-with-vat').first()
+        if not (rub and retail):
+            self.skipTest('нет справочников валют/видов цен')
+        calc = save_price_calculation(a, {
+            'name': 'Калькуляция для документа',
+            'currency_id': rub.id,
+            'price_variety_id': retail.id,
+            'items': [
+                {'kind': 'sku', 'sku_id': sku.id, 'price_no_discount': 700, 'quantity': 1},
+                {'kind': 'text', 'name': 'Услуга', 'price_no_discount': 300, 'quantity': 1},
+            ],
+        })
+        doc = build_document_from_assembly(a, {'calculation_id': calc.id})
+        self.assertEqual(doc.calculation_id, calc.id)
+        rows = list(doc.items.all())
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0].sku_id, sku.id)
+        self.assertEqual(rows[0].price, 700)
+        self.assertEqual(doc.name, 'Калькуляция для документа')
+
+    def test_document_from_text_only_calculation_rejected(self):
+        from price.models import ComplexPriceDocument, Currency, PriceVariety
+        from price.services.complex_document import build_document_from_assembly
+
+        rub = Currency.objects.filter(code='RUB').first()
+        retail = PriceVariety.objects.filter(code='rrp-with-vat').first()
+        if not (rub and retail):
+            self.skipTest('нет справочников валют/видов цен')
+        a = self._assembly()
+        calc = save_price_calculation(a, {
+            'currency_id': rub.id,
+            'price_variety_id': retail.id,
+            'items': [{'kind': 'text', 'name': 'Доставка',
+                       'price_no_discount': 500, 'quantity': 1}],
+        })
+        with self.assertRaises(ValueError) as ctx:
+            build_document_from_assembly(a, {'calculation_id': calc.id})
+        self.assertIn('Нечего формировать', str(ctx.exception))
+        self.assertFalse(ComplexPriceDocument.objects.filter(calculation=calc).exists())
+
+    def test_price_sku_search_api(self):
+        from rest_framework.test import APIClient
+        from price.models import Currency, PriceHistory, PriceVariety
+        from project_customers.models.user import ProjectCustomerUser
+
+        sku = self._sku('__calc-search-unique', 'Поиск в калькуляции')
+        a = self._assembly_with_skus(sku)
+        rub = Currency.objects.filter(code='RUB').first()
+        retail = PriceVariety.objects.filter(code='rrp-with-vat').first()
+        if not (rub and retail):
+            self.skipTest('нет справочников')
+        profile = (ProjectCustomerUser.objects
+                   .filter(system_groups__code='administrators', user__isnull=False)
+                   .select_related('user').first())
+        if profile is None:
+            self.skipTest('нет профиля administrators с Django User')
+        PriceHistory.objects.create(
+            sku=sku, price_variety=retail, currency=rub, price=1234,
+            is_current=True, is_active=True,
+        )
+        client = APIClient()
+        client.force_login(profile.user)
+        session = client.session
+        session['customer_user_id'] = profile.id
+        session.save()
+        resp = client.get(
+            f'/api/configurator/assemblies/{a.id}/price/sku-search/',
+            {'q': '__calc-search-unique', 'currency_id': rub.id, 'price_variety_id': retail.id},
+        )
+        self.assertEqual(resp.status_code, 200, resp.content)
+        results = resp.data['results']
+        self.assertTrue(any(r['id'] == sku.id for r in results))
+        found = next(r for r in results if r['id'] == sku.id)
+        self.assertEqual(found['base_price'], 1234.0)
+        self.assertEqual(found['base_currency_code'], 'RUB')
+        self.assertEqual(found['price_no_discount'], 1234.0)
+
+    def test_price_sku_search_uses_calculation_rates(self):
+        """sku-search с calculation_id считает справочную цену по курсам калькуляции."""
+        from datetime import date
+        from rest_framework.test import APIClient
+        from price.models import Currency, ExchangeRate, PriceHistory, PriceVariety
+        from project_customers.models.user import ProjectCustomerUser
+
+        sku = self._sku('__calc-search-rates-sku', 'Курсы калькуляции')
+        a = self._assembly_with_skus(sku)
+        rub = Currency.objects.filter(code='RUB').first()
+        usd = Currency.objects.filter(code='USD').first()
+        retail = PriceVariety.objects.filter(code='rrp-with-vat').first()
+        if not (rub and usd and retail):
+            self.skipTest('нет справочников валют/видов цен')
+        ExchangeRate.objects.update_or_create(
+            currency='USD', date=date(2030, 1, 1), defaults={'rate': 80, 'nominal': 1},
+        )
+        PriceHistory.objects.create(
+            sku=sku, price_variety=retail, currency=usd, price=100,
+            is_current=True, is_active=True,
+        )
+        calc = save_price_calculation(a, {
+            'currency_id': rub.id,
+            'price_variety_id': retail.id,
+            'document_date': '2030-01-01',
+            'rates': {'USD': 100},
+            'items': [{'kind': 'sku', 'sku_id': sku.id,
+                       'base_price': 100, 'base_currency_id': usd.id,
+                       'price_source': 'db', 'quantity': 1}],
+        })
+        profile = (ProjectCustomerUser.objects
+                   .filter(system_groups__code='administrators', user__isnull=False)
+                   .select_related('user').first())
+        if profile is None:
+            self.skipTest('нет профиля administrators с Django User')
+        client = APIClient()
+        client.force_login(profile.user)
+        session = client.session
+        session['customer_user_id'] = profile.id
+        session.save()
+        url = f'/api/configurator/assemblies/{a.id}/price/sku-search/'
+        base_params = {'q': '__calc-search-rates-sku', 'currency_id': rub.id,
+                       'price_variety_id': retail.id}
+        # По курсу ЦБ БД (80 ₽/USD): 100 USD = 8000 ₽.
+        resp_db = client.get(url, base_params)
+        self.assertEqual(resp_db.status_code, 200, resp_db.content)
+        found_db = next(r for r in resp_db.data['results'] if r['id'] == sku.id)
+        self.assertEqual(found_db['price_no_discount'], 8000.0)
+        # С calculation_id — по ручному курсу калькуляции (100 ₽/USD): 10000 ₽.
+        resp_calc = client.get(url, {**base_params, 'calculation_id': calc.id})
+        self.assertEqual(resp_calc.status_code, 200, resp_calc.content)
+        found_calc = next(r for r in resp_calc.data['results'] if r['id'] == sku.id)
+        self.assertEqual(found_calc['price_no_discount'], 10000.0)
+
+    def test_price_chain_allows_admin_prices_without_configurator_rules(self):
+        """Цепочка калькуляция → документ доступна и с правом admin.prices."""
+        from rest_framework.test import APIClient
+        from django.contrib.auth.models import User
+        from price.models import Currency, PriceVariety
+        from project_customers.models import (
+            ProjectCustomer, ProjectCustomerUser, SystemGroup,
+        )
+
+        sku = self._sku('__calc-chain-perm-sku', 'Права цепочки')
+        a = self._assembly_with_skus(sku)
+        rub = Currency.objects.filter(code='RUB').first()
+        retail = PriceVariety.objects.filter(code='rrp-with-vat').first()
+        if not (rub and retail):
+            self.skipTest('нет справочников валют/видов цен')
+        group = SystemGroup.objects.create(
+            code='__calc_prices_only', name='Цены без правил',
+            object_permissions={'admin.prices': ['edit']},
+        )
+        customer = ProjectCustomer.objects.create(name='__calc_chain_customer')
+        django_user = User.objects.create_user('__calc_chain_user', password='pass')
+        profile = ProjectCustomerUser.objects.create(
+            customer=customer, login='__calc_chain_profile',
+            first_name='Ц', last_name='Права', user=django_user,
+        )
+        profile.system_groups.add(group)
+        client = APIClient()
+        client.force_login(django_user)
+        session = client.session
+        session['customer_user_id'] = profile.id
+        session.save()
+
+        # Сохранить калькуляцию (право admin.prices, без configurator.rules).
+        resp = client.post(
+            f'/api/configurator/assemblies/{a.id}/price-calculations/',
+            {'currency_id': rub.id, 'price_variety_id': retail.id,
+             'items': [{'sku_id': sku.id, 'price_no_discount': 100}]},
+            format='json',
+        )
+        self.assertEqual(resp.status_code, 201, resp.content)
+        calc_id = resp.data['calculation_id']
+        # И сформировать документ установки цен.
+        doc_resp = client.post(
+            f'/api/configurator/assemblies/{a.id}/price-document/',
+            {'calculation_id': calc_id}, format='json',
+        )
+        self.assertEqual(doc_resp.status_code, 201, doc_resp.content)
+
+        # Профиль без прав вовсе — 403 на сохранение калькуляции.
+        group.object_permissions = {}
+        group.save()
+        denied = client.post(
+            f'/api/configurator/assemblies/{a.id}/price-calculations/',
+            {'currency_id': rub.id, 'price_variety_id': retail.id,
+             'items': [{'sku_id': sku.id, 'price_no_discount': 100}]},
+            format='json',
+        )
+        self.assertEqual(denied.status_code, 403)
+
+    def test_apply_rate_change_scales_cross_rates(self):
+        from assemblies.services.price import apply_rate_change, rates_are_manual
+        rates = {'RUB': 1, 'USD': 80, 'EUR': 90}
+        changed = apply_rate_change(rates, 'USD', 100)
+        self.assertEqual(changed['USD'], 100)
+        self.assertEqual(changed['RUB'], 1)
+        self.assertAlmostEqual(float(changed['EUR']), 112.5, places=4)
+        self.assertFalse(rates_are_manual(rates, {'RUB': 1, 'USD': 80, 'EUR': 90}))
+        self.assertTrue(rates_are_manual(changed, rates))
+        with self.assertRaises(ValueError):
+            apply_rate_change(rates, 'USD', 0)
+        self.assertEqual(apply_rate_change(rates, 'RUB', 5)['RUB'], 1)
+
     # ── Старый PriceDocument: учёт валюты ──
 
     def test_price_document_keeps_other_currency_current(self):

@@ -37,6 +37,32 @@
 
 **Анализ соответствия** (2026-12-23): `configurator/services/compliance.py` — по каждому активному компоненту таблица «Требование / Откуда пришло / Значение в фильтре / Значение выбранного параметра / Оценка». Оценка: exact/compatible/mismatch по типам фильтров (`ip_rank`, `exd_compatible` с `*_exact`, `thread/function_compatible`, directional), материалы — по эвристической шкале `MATERIAL_RANKS` со справочником из `fd.source_model`. PA-ветка — отдельная схема параметров и `PneumaticActuatorCatalogItem`.
 
+**Калькуляция цены** (2026-12-28): `PriceCalculation` доработан в «Калькуляцию цены»
+(миграция `assemblies/0011_price_calculation_document`): шапка — `document_date`, `comment`,
+`cb_rates` (исходный снимок ЦБ), `exchange_rates` (действующие курсы), `quote_price`
+(«Цена для КП», `None` = итог); строка — `kind` (`sku`/`text`), `is_manual` (удалять можно
+только ручные строки), `base_price`/`base_currency` (справочно из БД), `price_source`
+(`db`/`calculator`/`manual`). Ручные курсы меняют кросс-курсы пропорционально
+(`apply_rate_change`); по действующим курсам пересчитываются строки `db` и `calculator`,
+ручные — нет. Поиск SKU для ручного добавления — `GET .../price/sku-search/`.
+`build_document_from_assembly` с `calculation_id` строит документ из снимка калькуляции
+(текстовые строки не включаются; пустой состав — `ValueError`). Фронт — `PriceCalculationPanel.vue`.
+
+**Ревью 2026-12-28 (исправлено):**
+- защита строк сборки работает и при первом сохранении (`is_new`, а не `calc is None`);
+- `is_manual` строки вычисляется только сервером по составу сборки / предыдущей записи
+  (клиентский флаг игнорируется) — строку сборки нельзя выдать за ручную и удалить;
+- `build_document_from_assembly` требует хотя бы одну SKU-строку с ценой;
+- единые права цепочки «калькуляция → документ → sku-search»: `SystemObjectPermission`
+  поддерживает `required_objects` («любое из») — `configurator.rules` ИЛИ `admin.prices`;
+  POST калькуляции возвращает `201` при создании и `200` при обновлении;
+- `sku-search` принимает `calculation_id` и считает справочную цену по курсам калькуляции
+  (фронт передаёт её, если калькуляция сохранена);
+- валидация границ `DecimalField` для `quote_price`, цен, сумм строк (`ValueError` → 400);
+- миграция `assemblies/0012_backfill_price_calculation_item_source` — backfill
+  `base_price`/`base_currency`/`price_source='db'` у старых строк по `base_price_rub`
+  (применена к локальной БД: 4 строки).
+
 **Расчет цены** (2026-12-27): `assemblies/services/price.py::build_assembly_price` —
 все выбранные позиции сборки попадают в таблицу (даже без цены в БД — `missing_prices`
 только считает), редактируемые «Кол-во», «Цена без скидки» (в валюте КП), «Скидка/наценка»

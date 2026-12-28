@@ -1,11 +1,18 @@
-"""PriceCalculation / PriceCalculationItem — сохранённый расчёт цены сборки.
+"""PriceCalculation / PriceCalculationItem — «Калькуляция цены» сборки.
 
 Вкладка «Расчет цены» на странице сборки (/selector/complex/{id}):
 
-* валюта КП и вид цены (PriceVariety) — из БД по курсу ЦБ пересчёт в валюту КП;
+* валюта КП и вид цены (PriceVariety) — справочная цена из БД;
+* строки двух типов: SKU (в т.ч. добавленные вручную) и текстовая строка
+  (номенклатура без SKU или произвольная сумма);
 * редактируемые количество / «Цена без скидки» / «Скидка/наценка» %;
 * себестоимость поставщика (цена + валюта) и наценка — «калькулятор»;
-* снимок курсов ЦБ на дату расчёта (exchange_rates).
+  значения калькулятора сохраняются вместе со строкой;
+* снимок курсов ЦБ на дату (`cb_rates`) отдельно от действующих курсов
+  (`exchange_rates`) — курсы можно менять вручную, кросс-курсы остальных
+  валют пересчитываются пропорционально;
+* «Цена для КП» (`quote_price`) — цена комплекта для КП, по умолчанию равна
+  итогу, но хранится независимо от расчётной суммы.
 
 «Цена» = «Цена без скидки» × (1 − discount_pct / 100).
 Положительный discount_pct — скидка, отрицательный — наценка.
@@ -17,7 +24,7 @@ from django.db import models
 
 
 class PriceCalculation(models.Model):
-    """Сохранённый расчёт цены сборки (валюта КП, вид цены, строки)."""
+    """Сохранённая «Калькуляция цены» сборки (валюта КП, вид цены, строки)."""
 
     assembly = models.ForeignKey(
         'assemblies.AssemblyRequirements',
@@ -28,6 +35,15 @@ class PriceCalculation(models.Model):
     name = models.CharField(
         max_length=255, blank=True, default='',
         verbose_name='Название расчёта',
+    )
+    document_date = models.DateField(
+        null=True, blank=True,
+        verbose_name='Дата калькуляции',
+    )
+    comment = models.TextField(
+        blank=True, default='',
+        verbose_name='Комментарий',
+        help_text='Комментарий к формированию цены',
     )
     currency = models.ForeignKey(
         'price.Currency',
@@ -46,10 +62,23 @@ class PriceCalculation(models.Model):
         null=True, blank=True,
         verbose_name='Дата курса ЦБ',
     )
+    # Действующие курсы калькуляции (с учётом ручных правок).
     exchange_rates = models.JSONField(
         default=dict, blank=True,
-        verbose_name='Курсы ЦБ (снимок)',
+        verbose_name='Курсы (действующие)',
         help_text='{"RUB": "1", "USD": "82.7624", ...} — курс за 1 единицу валюты к RUB',
+    )
+    # Исходный снимок курсов ЦБ на дату калькуляции (до ручных правок).
+    cb_rates = models.JSONField(
+        default=dict, blank=True,
+        verbose_name='Курсы ЦБ (снимок)',
+        help_text='Исходные курсы ЦБ на дату калькуляции, отдельно от ручных курсов',
+    )
+    # «Цена для КП» — цена комплекта для КП. None означает «= Итого».
+    quote_price = models.DecimalField(
+        max_digits=16, decimal_places=2,
+        null=True, blank=True,
+        verbose_name='Цена для КП',
     )
     created_by = models.ForeignKey(
         settings.AUTH_USER_MODEL,
@@ -63,24 +92,45 @@ class PriceCalculation(models.Model):
 
     class Meta:
         db_table = 'assemblies_price_calculation'
-        verbose_name = 'Расчёт цены сборки'
-        verbose_name_plural = 'Расчёты цены сборок'
+        verbose_name = 'Калькуляция цены сборки'
+        verbose_name_plural = 'Калькуляции цены сборок'
         ordering = ['-updated_at', '-id']
 
     def __str__(self):
-        return f'{self.name or "Расчёт"} (#{self.pk})'
+        return f'{self.name or "Калькуляция"} (#{self.pk})'
 
 
 class PriceCalculationItem(models.Model):
-    """Строка сохранённого расчёта цены."""
+    """Строка сохранённой калькуляции цены."""
+
+    class Kind(models.TextChoices):
+        SKU = 'sku', 'SKU'
+        TEXT = 'text', 'Текстовая строка'
+
+    class PriceSource(models.TextChoices):
+        DB = 'db', 'Из БД'
+        CALCULATOR = 'calculator', 'Калькулятор'
+        MANUAL = 'manual', 'Вручную'
 
     calculation = models.ForeignKey(
         PriceCalculation,
         on_delete=models.CASCADE,
         related_name='items',
-        verbose_name='Расчёт',
+        verbose_name='Калькуляция',
     )
     n = models.PositiveIntegerField(default=0, verbose_name='№')
+    kind = models.CharField(
+        max_length=10,
+        choices=Kind.choices,
+        default=Kind.SKU,
+        verbose_name='Тип строки',
+    )
+    # Строка, добавленная вручную в таблицу калькуляции (её можно удалить).
+    # Строки из сборки не удаляются.
+    is_manual = models.BooleanField(
+        default=False,
+        verbose_name='Добавлена вручную',
+    )
     sku = models.ForeignKey(
         'sku.SKU',
         on_delete=models.SET_NULL,
@@ -94,6 +144,19 @@ class PriceCalculationItem(models.Model):
 
     quantity = models.PositiveIntegerField(default=1, verbose_name='Количество')
 
+    # Цена SKU из PriceHistory (в валюте источника) — справочно.
+    base_price = models.DecimalField(
+        max_digits=14, decimal_places=2,
+        null=True, blank=True,
+        verbose_name='Цена из БД',
+    )
+    base_currency = models.ForeignKey(
+        'price.Currency',
+        on_delete=models.SET_NULL,
+        null=True, blank=True,
+        related_name='+',
+        verbose_name='Валюта цены из БД',
+    )
     # Цена SKU из PriceHistory (в RUB) на момент расчёта — справочно.
     base_price_rub = models.DecimalField(
         max_digits=14, decimal_places=2,
@@ -105,6 +168,13 @@ class PriceCalculationItem(models.Model):
         max_digits=14, decimal_places=2,
         null=True, blank=True,
         verbose_name='Цена без скидки',
+    )
+    # Откуда взята «Цена без скидки»: БД / калькулятор / вручную.
+    price_source = models.CharField(
+        max_length=16,
+        choices=PriceSource.choices,
+        default=PriceSource.MANUAL,
+        verbose_name='Источник цены',
     )
     # Скидка/наценка, %: 2 знака целая часть, 3 знака дробная (99.999).
     # Положительное значение — скидка, отрицательное — наценка.
@@ -145,9 +215,9 @@ class PriceCalculationItem(models.Model):
 
     class Meta:
         db_table = 'assemblies_price_calculation_item'
-        verbose_name = 'Строка расчёта цены'
-        verbose_name_plural = 'Строки расчёта цены'
+        verbose_name = 'Строка калькуляции цены'
+        verbose_name_plural = 'Строки калькуляции цены'
         ordering = ['calculation', 'n', 'id']
 
     def __str__(self):
-        return f'{self.code or self.sku_id} x{self.quantity}'
+        return f'{self.code or self.sku_id or self.name[:30]} x{self.quantity}'

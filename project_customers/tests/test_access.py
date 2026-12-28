@@ -282,6 +282,44 @@ class SystemObjectPermissionTests(TestCase):
         req.session['customer_user_id'] = self.profile.id
         self.assertFalse(perm.has_permission(req, view))
 
+    def test_required_objects_any_of_allows_one_match(self):
+        """required_objects — «любое из»: одно право из списка разрешает доступ."""
+        perm = SystemObjectPermission()
+        view = self._make_view()
+        view.required_objects = [
+            ('admin.prices', 'edit'),
+            ('admin.media', 'view'),
+        ]
+        django_user = User.objects.create_user('editor3', password='pass')
+        self.profile.user = django_user
+        self.profile.save()
+        req = self._make_request(django_user)
+        req.session['customer_user_id'] = self.profile.id
+        self.assertTrue(perm.has_permission(req, view))
+
+    def test_required_objects_any_of_denies_without_match(self):
+        """required_objects — «любое из»: ни одно право не подошло — отказ."""
+        perm = SystemObjectPermission()
+        view = self._make_view()
+        view.required_objects = [
+            ('admin.prices', 'edit'),
+            ('admin.media', 'delete'),
+        ]
+        django_user = User.objects.create_user('editor4', password='pass')
+        self.profile.user = django_user
+        self.profile.save()
+        req = self._make_request(django_user)
+        req.session['customer_user_id'] = self.profile.id
+        self.assertFalse(perm.has_permission(req, view))
+
+    def test_required_objects_superuser_allowed(self):
+        perm = SystemObjectPermission()
+        view = self._make_view()
+        view.required_objects = [('admin.prices', 'edit')]
+        su = User.objects.create_superuser('su2', 'su2@test.com', 'pass')
+        req = self._make_request(su)
+        self.assertTrue(perm.has_permission(req, view))
+
 
 class OrgSectionPermissionTests(TestCase):
 

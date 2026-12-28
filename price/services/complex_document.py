@@ -170,37 +170,69 @@ def _row_sort_key(sku_map, var_map, cur_map):
 
 @transaction.atomic
 def build_document_from_assembly(assembly, data=None, user=None):
-    """Сформировать черновик комплексного документа из расчёта цены сборки.
+    """Сформировать черновик комплексного документа из калькуляции цены сборки.
 
-    ``data`` — состояние таблицы «Расчет цены»: currency_id (валюта КП),
-    price_variety_id (вид цены), calculation_id, name, document_date,
-    items[{sku_id, price_no_discount, supplier_price, supplier_currency_id}].
+    ``data`` — состояние таблицы «Расчет цены» или ссылка на сохранённую
+    калькуляцию (`calculation_id`). Если передана калькуляция — документ
+    строится из её снимка (цены, валюта, курсы), текстовые строки
+    пропускаются; иначе — из переданных `items`.
     """
     from assemblies.models import PriceCalculation
 
     data = data or {}
-    raw_items = data.get('items')
-    if raw_items is None:
-        raw_items = []
+    calculation = None
+    raw_calc_id = data.get('calculation_id')
+    calc_id = _to_int(raw_calc_id)
+    if raw_calc_id not in (None, '') and calc_id is None:
+        raise ValueError('Расчёт не найден')
+    if calc_id:
+        calculation = PriceCalculation.objects.select_related(
+            'currency', 'price_variety',
+        ).filter(pk=calc_id, assembly=assembly).first()
+        if calculation is None:
+            raise ValueError('Расчёт не найден')
+
+    if calculation is not None:
+        raw_items = [
+            {
+                'sku_id': it.sku_id,
+                'price_no_discount': it.price_no_discount,
+                'supplier_price': it.supplier_price,
+                'supplier_currency_id': it.supplier_currency_id,
+            }
+            for it in calculation.items.select_related('supplier_currency').order_by('n', 'id')
+            if it.sku_id and it.kind != 'text'
+        ]
+    else:
+        raw_items = data.get('items')
+        if raw_items is None:
+            raw_items = []
     if not isinstance(raw_items, list):
         raise ValueError('items должен быть списком')
 
-    currency = None
-    raw_currency_id = data.get('currency_id')
-    if raw_currency_id not in (None, ''):
-        currency = _currency(raw_currency_id)
+    if calculation is not None and calculation.currency_id:
+        currency = calculation.currency
+    else:
+        currency = None
+        raw_currency_id = data.get('currency_id')
+        if raw_currency_id not in (None, ''):
+            currency = _currency(raw_currency_id)
+            if currency is None:
+                raise ValueError('Валюта КП не найдена')
         if currency is None:
-            raise ValueError('Валюта КП не найдена')
-    if currency is None:
-        currency = _currency_by_code('RUB')
+            currency = _currency_by_code('RUB')
     if currency is None:
         raise ValueError('Валюта КП не найдена')
-    variety = None
-    raw_variety_id = data.get('price_variety_id')
-    if raw_variety_id not in (None, ''):
-        variety = _variety(raw_variety_id)
-        if variety is None:
-            raise ValueError('Вид цены не найден')
+
+    if calculation is not None and calculation.price_variety_id:
+        variety = calculation.price_variety
+    else:
+        variety = None
+        raw_variety_id = data.get('price_variety_id')
+        if raw_variety_id not in (None, ''):
+            variety = _variety(raw_variety_id)
+            if variety is None:
+                raise ValueError('Вид цены не найден')
     if variety is None:
         variety = _preferred_variety(DEFAULT_RETAIL_VARIETY_CODE)
     if variety is None:
@@ -208,19 +240,14 @@ def build_document_from_assembly(assembly, data=None, user=None):
     cost_variety = _preferred_variety(DEFAULT_COST_VARIETY_CODE)
     rub = _currency_by_code('RUB')
 
-    calculation = None
-    raw_calc_id = data.get('calculation_id')
-    calc_id = _to_int(raw_calc_id)
-    if raw_calc_id not in (None, '') and calc_id is None:
-        raise ValueError('Расчёт не найден')
-    if calc_id:
-        calculation = PriceCalculation.objects.filter(
-            pk=calc_id, assembly=assembly,
-        ).first()
-        if calculation is None:
-            raise ValueError('Расчёт не найден')
-
-    rates_date, rates = _get_latest_rates()
+    # Курсы: из снимка калькуляции (если есть), иначе — свежие ЦБ.
+    if calculation is not None:
+        rates = _rates_from_json(calculation.exchange_rates)
+        rates_date = calculation.rates_date
+        if not rates:
+            rates_date, rates = _get_latest_rates()
+    else:
+        rates_date, rates = _get_latest_rates()
 
     # Сначала собираем пары SKU/валюты, чтобы отфильтровать несуществующие.
     sku_ids = set()
@@ -269,6 +296,12 @@ def build_document_from_assembly(assembly, data=None, user=None):
             rows[(sku_id, cost_variety.id, sup_cur_id)] = supplier_price
             supplier_currency_counter[sup_cur_id] += 1
 
+    if not rows:
+        raise ValueError(
+            'Нечего формировать: в калькуляции нет ни одной SKU-строки с ценой '
+            '(текстовые строки в документ установки цен не включаются)'
+        )
+
     cost_currency = None
     if supplier_currency_counter:
         top_id = supplier_currency_counter.most_common(1)[0][0]
@@ -284,6 +317,8 @@ def build_document_from_assembly(assembly, data=None, user=None):
     sort_key = _row_sort_key(sku_map, var_map, cur_map)
 
     name = str(data.get('name') or '').strip()[:200]
+    if not name and calculation is not None and calculation.name:
+        name = calculation.name[:200]
     if not name:
         base = assembly.name or f'сборка #{assembly.id}'
         name = f'Установка цен — {base}'[:200]

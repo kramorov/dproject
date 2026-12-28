@@ -1169,3 +1169,85 @@ runtests.py 57 OK, manage.py check OK,
   `price/0016_complex_price_item_unique` (применены к локальной `db.sqlite3`).
 - Документация: `assy.md` (разделы «Расчет цены», «Документ установки цен»),
   `configurator.md` (API и статус), `SESSION.md` (части 1–3), `.codewhale/handoff.md`.
+
+---
+
+# SESSION — 2026-12-28 («Калькуляция цены»: ручные строки, комментарий, курсы, цена для КП)
+
+## Что сделано
+- **`PriceCalculation` превращена в «Калькуляцию цены»** (`assemblies/models/price_calculation.py`,
+  миграция `assemblies/0011_price_calculation_document.py`, применена к локальной БД):
+  - шапка: `document_date`, `comment`, `cb_rates` (исходный снимок ЦБ), `exchange_rates`
+    (действующие курсы с ручными правками), `quote_price` («Цена для КП», `None` = равна итогу);
+  - строка: `kind` (`sku`/`text`), `is_manual` (добавлена вручную — её можно удалить),
+    `base_price` + `base_currency` (справочная цена из БД в валюте источника),
+    `price_source` (`db`/`calculator`/`manual`).
+- **`assemblies/services/price.py`**:
+  - `apply_rate_change(rates, code, new_rate)` — при изменении курса валюты остальные
+    кросс-курсы пересчитываются пропорционально (RUB всегда 1);
+    `normalize_rates`, `rates_are_manual`, `lookup_prices`;
+  - `build_assembly_price`: `_saved_items` отдаёт `kind`, `is_manual`, `base_price`,
+    `base_currency_*`, `price_source`; в ответе — `document_date`, `comment`, `rates`,
+    `cb_rates`, `rates_manual`, `quote_price`, `quote_price_effective`;
+  - `save_price_calculation`: строки сборки (`is_manual=False`) удалить нельзя (ValueError),
+    ручные строки и текст — можно; текстовая строка требует наименование; дата калькуляции
+    фиксирует снимок ЦБ (`rates_date`, `cb_rates`); `rates` — ручные курсы (полный набор —
+    абсолютные, частичный — через `apply_rate_change`); по действующим курсам пересчитываются
+    строки `db` (`base_price` → валюта КП) и `calculator` (поставщик → наценка → валюта КП),
+    ручные (`manual`) не трогаются; `quote_price`, `comment`, калькулятор сохраняются;
+  - `_calculation_list`: дата, комментарий, итог, цена для КП.
+- **API**: `GET /api/configurator/assemblies/{id}/price/sku-search/?q=&currency_id=&price_variety_id=[&calculation_id=]`
+  (`AssemblyPriceSkuSearchView`, права «любое из»: `configurator.rules:view` / `admin.prices:view`) —
+  поиск активных SKU; с `calculation_id` справочная цена считается по курсам калькуляции, иначе по ЦБ.
+- **`price/services/complex_document.py`**: `build_document_from_assembly` при наличии
+  `calculation_id` строит документ из снимка калькуляции (цены, валюта, вид цены, курсы
+  калькуляции), текстовые строки пропускаются; без `calculation_id` — из переданных `items`;
+  пустой состав (нет SKU-строк с ценой) → `ValueError` (400).
+- **Ревью 2026-12-28, исправлено**:
+  - `save_price_calculation`: защита строк сборки на первом сохранении (`is_new` вместо `calc is None`);
+    `is_manual` вычисляется только сервером (клиентский флаг игнорируется — строку сборки
+    нельзя выдать за ручную и удалить);
+  - валидация границ `DecimalField`: `quote_price` (`MAX_QUOTE_PRICE`), цены/суммы строк
+    (`MAX_ROW_MONEY`), `base_price_rub` — `ValueError` → 400;
+  - `core/permissions.py`: `SystemObjectPermission` поддерживает `required_objects` («любое из»);
+    `price-calculations/` и `price-document/` — `configurator.rules:edit` ИЛИ `admin.prices:edit`,
+    `sku-search` — view любого из двух; POST `price-calculations/` — `201` создание / `200` обновление;
+  - `sku-search` принимает `calculation_id` → курсы калькуляции; фронт передаёт его, если
+    калькуляция сохранена; в `PriceCalculationPanel.vue` убран лишний тернарник `price_source`,
+    у `quote_price` добавлен `max`;
+  - миграция `assemblies/0012_backfill_price_calculation_item_source`: у старых строк по
+    `base_price_rub` заполнены `base_price`, `base_currency` и `price_source='db'`
+    (применена к локальной БД: 4 строки);
+  - тесты `configurator/tests/test_compliance.py` (`+6`): первый POST без строки сборки,
+    подмена `is_manual`, слишком большая `quote_price`, текстовая калькуляция → пустой
+    документ, курсы в `sku-search`, права цепочки `admin.prices`; `project_customers/tests/test_access.py`:
+    3 теста `required_objects`.
+- **Фронт** (`PriceCalculationPanel.vue`): таблица с добавлением SKU (поиск) и текстовых строк
+  (артикул/наименование/кол-во/цена), удаление только ручных строк, колонка «Цена из БД»
+  в валюте источника + ₽, источник цены под полем, скидка/наценка, калькулятор,
+  поле «Комментарий», дата калькуляции, редактируемые курсы с пересчётом кросс-курсов
+  и кнопкой «Сбросить к ЦБ», «Цена для КП» (по умолчанию = итог), «Итого расчётное»;
+  при формировании документа калькуляция сначала сохраняется.
+- **Тесты** (`configurator/tests/test_compliance.py`): ручные строки и защита строк сборки,
+  сохранённая калькуляция не перезаписывается новыми ценами БД, ручные курсы и пересчёт
+  `db`/`calculator` строк, документ из калькуляции без текстовых строк, sku-search API,
+  `apply_rate_change`.
+
+## Проверено (2026-12-28)
+- `python manage.py check` — no issues; `makemigrations --check --dry-run` — No changes.
+- `python configurator/tests/runtests.py` — 122 OK (skipped=1), EXIT=0.
+- `python assemblies/tests/runtests.py` — 27 OK, EXIT=0.
+- `SystemObjectPermissionTests` (project_customers) — 8 OK (на копии БД).
+- `cd frontend; npm run build` — ✓ built, EXIT=0.
+- Миграции `assemblies/0011_price_calculation_document` и
+  `assemblies/0012_backfill_price_calculation_item_source` применены к локальной `db.sqlite3`.
+
+## Заметки
+- После проведения документа установки цен панель перечитывает только **сохранённую**
+  калькуляцию (снимок не перезаписывается ценами из БД); свежий расчёт — только явным
+  выбором «Новая калькуляция» / сменой валюты-вида цены.
+- КП пока строится по `build_assembly_price` (8 колонок); включение «Цены для КП» в форму КП —
+  отдельная задача (согласовано).
+- UI-смоук в браузере (Playwright, `test100500/123456`) по новой калькуляции — **выполнен**
+  (2026-12-28): добавление SKU/текста, калькулятор, сохранение и переоткрытие калькуляции,
+  ручной курс USD 100 → пересчёт `db`-строк; тестовая калькуляция #4 удалена из локальной БД.

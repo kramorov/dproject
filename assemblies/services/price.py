@@ -1,25 +1,29 @@
-"""Расчёт цены сборки (вкладка «Расчет цены» на странице сборки).
+"""Калькуляция цены сборки (вкладка «Расчет цены» на странице сборки).
 
 Цены хранятся в PriceHistory в разных валютах и видах цен. Для расчёта КП:
 * все выбранные позиции сборки попадают в таблицу, даже если цены в БД нет;
+* строки двух типов: SKU (в т.ч. добавленные вручную) и текстовая строка;
 * «Цена без скидки» — цена из PriceHistory (выбранный вид цены), приведённая
-  к валюте КП по курсу ЦБ (ExchangeRate, курс за 1 единицу к RUB);
+  к валюте КП по действующим курсам калькуляции; цена из БД сохраняется
+  справочно (`base_price`, `base_currency`);
 * «Скидка/наценка, %» — 2 знака целой, 3 знака дробной части (99.999);
   положительное значение — скидка, отрицательное — наценка;
 * «Цена» = «Цена без скидки» × (1 − Скидка/наценка / 100);
 * «Сумма» = «Цена» × Количество;
+* «Цена для КП» — отдельное поле калькуляции, по умолчанию равна итогу;
 * калькулятор поставщика: цена поставщика в его валюте → рубли → наценка →
-  валюта КП → «Цена без скидки»;
-* сохранение расчёта (PriceCalculation) и запись цен в PriceHistory
-  (себестоимость в валюте поставщика, розничная — в валюте КП и в рублях).
+  валюта КП → «Цена без скидки»; значения калькулятора сохраняются;
+* курсы: снимок ЦБ (`cb_rates`) + действующие (`exchange_rates`), ручная
+  правка курса пересчитывает кросс-курсы остальных валют пропорционально.
 """
 from __future__ import annotations
 
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 
 from django.db import transaction
-from django.db.models import Count
+from django.db.models import Count, Sum
 from django.utils import timezone
+from django.utils.dateparse import parse_date
 
 from assemblies.models import PriceCalculation, PriceCalculationItem
 from assemblies.services.goods import assembly_lines
@@ -29,6 +33,9 @@ PCT_QUANT = Decimal('0.001')
 HUNDRED = Decimal('100')
 MAX_PCT = Decimal('99.999')
 MAX_MARKUP = Decimal('999.999')
+# Границы DecimalField: quote_price/line_sum — (16, 2), строки — (14, 2).
+MAX_QUOTE_PRICE = Decimal('99999999999999.99')
+MAX_ROW_MONEY = Decimal('999999999999.99')
 DEFAULT_COST_VARIETY_CODE = 'sc-with-vat'
 DEFAULT_RETAIL_VARIETY_CODE = 'rrp-with-vat'
 
@@ -158,6 +165,72 @@ def convert_amount(amount, from_code, to_code, rates):
     return amount * r_from / r_to
 
 
+def _rate_q(value):
+    value = _to_decimal(value)
+    if value is None:
+        return None
+    return value.quantize(Decimal('0.000001'), rounding=ROUND_HALF_UP)
+
+
+def normalize_rates(rates):
+    """Привести словарь курсов к {КОД: положительный Decimal}; RUB всегда 1."""
+    out = {}
+    for code, value in (rates or {}).items():
+        rate = _rate_q(value)
+        if rate is not None and rate > 0:
+            out[str(code).upper()] = rate
+    if out:
+        out['RUB'] = Decimal('1')
+    return out
+
+
+def apply_rate_change(rates, code, new_rate):
+    """Пересчитать кросс-курсы пропорционально при изменении курса валюты.
+
+    Курсы — стоимость 1 единицы валюты в рублях. При изменении курса ``code``
+    на ``new_rate`` остальные валюты масштабируются сохранением кросс-курса
+    к ``code``. RUB всегда равен 1.
+    """
+    code = str(code or '').upper()
+    current = normalize_rates(rates)
+    new_rate = _rate_q(new_rate)
+    if new_rate is None or new_rate <= 0:
+        raise ValueError('Курс должен быть положительным числом')
+    if code == 'RUB':
+        return current
+    if not current:
+        return {code: new_rate, 'RUB': Decimal('1')}
+    old = current.get(code)
+    if old is None or old <= 0:
+        out = dict(current)
+        out[code] = new_rate
+        return out
+    factor = new_rate / old
+    out = {}
+    for cur_code, rate in current.items():
+        if cur_code == 'RUB':
+            out['RUB'] = Decimal('1')
+        elif cur_code == code:
+            out[code] = new_rate
+        else:
+            out[cur_code] = _rate_q(rate * factor)
+    return out
+
+
+def rates_are_manual(rates, cb_rates):
+    """Отличаются ли действующие курсы от исходного снимка ЦБ."""
+    a = normalize_rates(rates)
+    b = normalize_rates(cb_rates)
+    if set(a) != set(b):
+        return True
+    for code in a:
+        if code == 'RUB':
+            continue
+        if abs(a[code] - b[code]) > Decimal('0.000001'):
+            return True
+    return False
+
+
 # ── Справочники ─────────────────────────────────────────────────────────────
 
 def _get_currency(currency_id=None, code=None):
@@ -205,24 +278,36 @@ def _compute_price(price_no_discount, discount_pct):
     return _q(price_no_discount * factor)
 
 
-def _make_item(*, n, sku_id, code, name, path, quantity, base_price_rub=None,
-               price_no_discount=None, discount_pct=None,
+def _make_item(*, n, sku_id, code, name, path, quantity, kind='sku',
+               is_manual=False, base_price=None, base_currency_id=None,
+               base_currency_code=None, base_price_rub=None,
+               price_no_discount=None, price_source='manual', discount_pct=None,
                supplier_price=None, supplier_currency_id=None,
                supplier_currency_code=None, markup_pct=None):
     discount = _clamp_pct(discount_pct)
     pnd = _q(_to_decimal(price_no_discount))
     price = _compute_price(pnd, discount)
-    line_sum = _q(price * quantity) if price is not None else None
+    line_sum = _q(price * int(quantity or 0)) if price is not None else None
     markup = _clamp_markup(markup_pct)
+    if kind not in ('sku', 'text'):
+        kind = 'sku' if sku_id else 'text'
+    if price_source not in ('db', 'calculator', 'manual'):
+        price_source = 'manual'
     return {
         'n': n,
+        'kind': kind,
+        'is_manual': bool(is_manual),
         'sku_id': sku_id,
         'code': code or '',
         'name': name or '',
         'path': path or '',
         'quantity': int(quantity or 0),
+        'base_price': _f(_q(_to_decimal(base_price))),
+        'base_currency_id': base_currency_id,
+        'base_currency_code': base_currency_code,
         'base_price_rub': _f(_q(_to_decimal(base_price_rub))),
         'price_no_discount': _f(pnd),
+        'price_source': price_source,
         'discount_pct': float(discount),
         'price': _f(price),
         'sum': _f(line_sum),
@@ -247,45 +332,67 @@ def _pick_price_record(records, preferred_code):
     return records[0]
 
 
-def _build_fresh_items(assembly, currency, price_variety, rates):
-    """Построить строки по текущему составу сборки и актуальным ценам БД."""
+def lookup_prices(sku_ids, price_variety, target_currency, rates):
+    """Справочные цены SKU из PriceHistory по виду цены в валюту КП."""
     from price.models import PriceHistory
 
+    sku_ids = {int(s) for s in (sku_ids or []) if s}
+    if not sku_ids or price_variety is None:
+        return {}
+    records_by_sku = {}
+    qs = (PriceHistory.objects
+          .filter(sku_id__in=sku_ids, price_variety=price_variety,
+                  is_current=True, is_active=True)
+          .select_related('currency'))
+    for rec in qs:
+        records_by_sku.setdefault(rec.sku_id, []).append(rec)
+    target_code = target_currency.code if target_currency else 'RUB'
+    out = {}
+    for sku_id in sku_ids:
+        rec = _pick_price_record(records_by_sku.get(sku_id), target_code)
+        if rec is None or rec.price is None:
+            out[sku_id] = None
+            continue
+        rec_code = rec.currency.code if rec.currency_id and rec.currency else 'RUB'
+        base_price = _q(rec.price)
+        out[sku_id] = {
+            'base_price': base_price,
+            'base_currency_id': rec.currency_id,
+            'base_currency_code': rec_code,
+            'base_price_rub': _q(convert_amount(base_price, rec_code, 'RUB', rates)),
+            'price_no_discount': _q(convert_amount(base_price, rec_code, target_code, rates)),
+        }
+    return out
+
+
+def _build_fresh_items(assembly, currency, price_variety, rates):
+    """Построить строки по текущему составу сборки и актуальным ценам БД."""
     lines = assembly_lines(assembly)
     if not lines:
         return []
 
     sku_ids = [l['sku_id'] for l in lines if l.get('sku_id')]
-    records_by_sku = {}
-    if price_variety is not None and sku_ids:
-        qs = (PriceHistory.objects
-              .filter(sku_id__in=sku_ids, price_variety=price_variety,
-                      is_current=True, is_active=True)
-              .select_related('currency'))
-        for rec in qs:
-            records_by_sku.setdefault(rec.sku_id, []).append(rec)
-
-    target_code = currency.code if currency else 'RUB'
+    prices = lookup_prices(sku_ids, price_variety, currency, rates)
     items = []
     for idx, line in enumerate(lines, start=1):
         sku_id = line.get('sku_id')
         qty = int(line.get('quantity') or 0)
-        rec = _pick_price_record(records_by_sku.get(sku_id), target_code)
-        base_price_rub = None
-        price_no_discount = None
-        if rec is not None and rec.price is not None:
-            rec_code = rec.currency.code if rec.currency_id and rec.currency else 'RUB'
-            base_price_rub = _q(convert_amount(rec.price, rec_code, 'RUB', rates))
-            price_no_discount = _q(convert_amount(rec.price, rec_code, target_code, rates))
+        price = prices.get(sku_id) or {}
         items.append(_make_item(
             n=idx,
+            kind='sku',
+            is_manual=False,
             sku_id=sku_id,
             code=line.get('code') or '',
             name=line.get('name') or '',
             path=line.get('path') or '',
             quantity=qty,
-            base_price_rub=base_price_rub,
-            price_no_discount=price_no_discount,
+            base_price=price.get('base_price'),
+            base_currency_id=price.get('base_currency_id'),
+            base_currency_code=price.get('base_currency_code'),
+            base_price_rub=price.get('base_price_rub'),
+            price_no_discount=price.get('price_no_discount'),
+            price_source='db' if price.get('base_price') is not None else 'manual',
             discount_pct=Decimal('0'),
         ))
     return items
@@ -293,18 +400,27 @@ def _build_fresh_items(assembly, currency, price_variety, rates):
 
 def _saved_items(calculation):
     items = []
-    qs = calculation.items.select_related('supplier_currency').order_by('n', 'id')
+    qs = calculation.items.select_related(
+        'supplier_currency', 'base_currency',
+    ).order_by('n', 'id')
     for idx, it in enumerate(qs, start=1):
         supplier_code = it.supplier_currency.code if it.supplier_currency else None
+        base_code = it.base_currency.code if it.base_currency else None
         items.append(_make_item(
             n=it.n or idx,
+            kind=it.kind,
+            is_manual=it.is_manual,
             sku_id=it.sku_id,
             code=it.code,
             name=it.name,
             path=it.path,
             quantity=it.quantity,
+            base_price=it.base_price,
+            base_currency_id=it.base_currency_id,
+            base_currency_code=base_code,
             base_price_rub=it.base_price_rub,
             price_no_discount=it.price_no_discount,
+            price_source=it.price_source,
             discount_pct=it.discount_pct,
             supplier_price=it.supplier_price,
             supplier_currency_id=it.supplier_currency_id,
@@ -322,21 +438,38 @@ def _items_total(items):
     return _q(total)
 
 
+def _parse_document_date(value):
+    raw = str(value or '').strip()
+    if not raw:
+        return None
+    try:
+        parsed = parse_date(raw)
+    except ValueError:
+        parsed = None
+    if parsed is None:
+        raise ValueError('Некорректная дата калькуляции')
+    return parsed
+
+
 def _calculation_list(assembly):
     qs = (assembly.price_calculations
           .select_related('currency', 'price_variety')
-          .annotate(items_count=Count('items'))
+          .annotate(items_count=Count('items'), items_sum=Sum('items__sum'))
           .order_by('-updated_at', '-id')[:50])
     out = []
     for c in qs:
         out.append({
             'id': c.id,
-            'name': c.name or f'Расчёт #{c.id}',
+            'name': c.name or f'Калькуляция #{c.id}',
+            'document_date': c.document_date.isoformat() if c.document_date else None,
+            'comment': c.comment or '',
             'currency_code': c.currency.code if c.currency else 'RUB',
             'currency_symbol': c.currency.symbol if c.currency else '',
             'price_variety_id': c.price_variety_id,
             'price_variety_name': c.price_variety.name if c.price_variety else None,
             'items_count': c.items_count,
+            'total': float(c.items_sum) if c.items_sum is not None else 0.0,
+            'quote_price': float(c.quote_price) if c.quote_price is not None else None,
             'updated_at': c.updated_at.isoformat() if c.updated_at else None,
         })
     return out
@@ -348,7 +481,8 @@ def build_assembly_price(assembly, *, calculation=None, currency=None,
 
     Без ``calculation`` строится свежий расчёт по составу сборки и актуальным
     ценам PriceHistory в выбранной валюте/виде цены. С ``calculation`` —
-    отдаётся сохранённый снимок расчёта.
+    отдаётся сохранённый снимок калькуляции (цены из БД не перезаписывают
+    сохранённые значения).
     """
     from price.models import Currency, PriceVariety
 
@@ -359,32 +493,44 @@ def build_assembly_price(assembly, *, calculation=None, currency=None,
         currency = calculation.currency
         price_variety = calculation.price_variety
         rates = _rates_from_json(calculation.exchange_rates)
+        cb_rates = _rates_from_json(calculation.cb_rates) or rates
         rates_date = calculation.rates_date
         if not rates:
             rates_date, rates = get_latest_rates()
+            cb_rates = cb_rates or rates
         items = _saved_items(calculation)
         calc_id = calculation.id
         calc_name = calculation.name or ''
+        document_date = calculation.document_date
+        comment = calculation.comment or ''
+        quote_price = calculation.quote_price
     else:
         if currency is None:
             currency = _get_currency(code='RUB')
         if price_variety is None:
             price_variety = _get_variety()
         rates_date, rates = get_latest_rates()
+        cb_rates = dict(rates)
         items = _build_fresh_items(assembly, currency, price_variety, rates)
         calc_id = None
         calc_name = ''
+        document_date = timezone.localdate()
+        comment = ''
+        quote_price = None
 
     total = _items_total(items)
     missing = sum(1 for it in items if it['price_no_discount'] is None)
     retail_default = _preferred_variety(DEFAULT_RETAIL_VARIETY_CODE)
     cost_default = _preferred_variety(DEFAULT_COST_VARIETY_CODE)
+    quote_effective = _q(quote_price) if quote_price is not None else total
 
     return {
         'assembly_id': assembly.id,
         'assembly_name': assembly.name,
         'calculation_id': calc_id,
         'name': calc_name,
+        'document_date': document_date.isoformat() if document_date else None,
+        'comment': comment,
         'currency': currency.code if currency else 'RUB',
         'currency_id': currency.id if currency else None,
         'currency_code': currency.code if currency else 'RUB',
@@ -393,6 +539,8 @@ def build_assembly_price(assembly, *, calculation=None, currency=None,
         'price_variety_name': price_variety.name if price_variety else None,
         'rates_date': rates_date.isoformat() if rates_date else None,
         'rates': {code: float(rate) for code, rate in rates.items()},
+        'cb_rates': {code: float(rate) for code, rate in cb_rates.items()},
+        'rates_manual': rates_are_manual(rates, cb_rates),
         'currencies': [
             {'id': c.id, 'code': c.code, 'symbol': c.symbol, 'name': c.name}
             for c in currencies
@@ -405,6 +553,8 @@ def build_assembly_price(assembly, *, calculation=None, currency=None,
         'default_cost_variety_id': cost_default.id if cost_default else None,
         'items': items,
         'total': float(total),
+        'quote_price': float(_q(quote_price)) if quote_price is not None else None,
+        'quote_price_effective': float(quote_effective),
         'lines_count': len(items),
         'missing_prices': missing,
         'calculations': _calculation_list(assembly),
@@ -413,9 +563,54 @@ def build_assembly_price(assembly, *, calculation=None, currency=None,
 
 # ── Сохранение расчёта ──────────────────────────────────────────────────────
 
+def _resolve_rates(cb_rates, raw_rates):
+    """Действующие курсы из снимка ЦБ и ручных значений.
+
+    * Полный набор валют (ключи покрывают снимок ЦБ) — абсолютные значения
+      курсов (кросс-курсы уже посчитаны, например, на фронте).
+    * Частичный набор — ручные курсы, наложенные на снимок ЦБ через
+      apply_rate_change (остальные кросс-курсы пересчитываются).
+    """
+    base = normalize_rates(cb_rates) or {'RUB': Decimal('1')}
+    if raw_rates is None:
+        return base
+    if not isinstance(raw_rates, dict):
+        raise ValueError('rates должен быть объектом')
+    provided = {}
+    for code, value in raw_rates.items():
+        code = str(code).strip().upper()
+        if not code or code == 'RUB':
+            continue
+        rate = _rate_q(value)
+        if rate is None or rate <= 0:
+            raise ValueError(f'Некорректный курс валюты {code}')
+        provided[code] = rate
+    if not provided:
+        return base
+    base_codes = set(base) - {'RUB'}
+    provided_codes = set(provided)
+    if base_codes and provided_codes < base_codes:
+        out = base
+        for code, rate in provided.items():
+            out = apply_rate_change(out, code, rate)
+        out['RUB'] = Decimal('1')
+        return out
+    out = dict(provided)
+    out['RUB'] = Decimal('1')
+    return out
+
+
 @transaction.atomic
 def save_price_calculation(assembly, data, user=None):
-    """Создать/обновить сохранённый расчёт цены (снимок строк)."""
+    """Создать/обновить «Калькуляцию цены» (снимок строк и параметров).
+
+    * Строки из сборки (`is_manual=False`) нельзя удалить — только строки,
+      добавленные вручную.
+    * При создании курсы берутся на дату калькуляции из БД (снимок ЦБ),
+      их можно переопределить вручную (`rates`).
+    * Значения калькулятора (цена поставщика, валюта, наценка), скидка,
+      источник цены и «Цена для КП» сохраняются.
+    """
     from price.models import Currency, PriceVariety
     from sku.models import SKU
 
@@ -444,30 +639,79 @@ def save_price_calculation(assembly, data, user=None):
     if price_variety is None:
         price_variety = _get_variety()
 
-    rates_date, rates = get_latest_rates()
     name = str(data.get('name') or '').strip()[:255]
+    comment = str(data.get('comment') or '')[:5000]
 
-    if calc is None:
-        created_by = user if (
-            user is not None
-            and getattr(user, 'is_authenticated', False)
-            and getattr(user, 'pk', None)
-        ) else None
+    # Дата калькуляции: из тела, иначе сохранённая (или дата курса), иначе сегодня.
+    raw_date = data.get('document_date')
+    if raw_date not in (None, ''):
+        parsed_date = _parse_document_date(raw_date)
+        document_date = parsed_date or (calc.document_date if calc is not None else None)
+    elif calc is not None:
+        document_date = calc.document_date or calc.rates_date
+    else:
+        document_date = None
+    if document_date is None:
+        document_date = timezone.localdate()
+
+    date_changed = calc is None or calc.document_date != document_date
+    if date_changed:
+        cb_snapshot_date, cb_rates = get_latest_rates(date=document_date)
+        cb_rates = normalize_rates(cb_rates)
+        if not cb_rates:
+            cb_rates = {'RUB': Decimal('1')}
+    else:
+        cb_snapshot_date = calc.rates_date
+        cb_rates = normalize_rates(calc.cb_rates) or normalize_rates(calc.exchange_rates)
+        if not cb_rates:
+            cb_snapshot_date, cb_rates = get_latest_rates(date=document_date)
+            cb_rates = normalize_rates(cb_rates)
+
+    if 'rates' in data:
+        rates = _resolve_rates(cb_rates, data.get('rates'))
+    elif date_changed:
+        rates = cb_rates
+    else:
+        rates = normalize_rates(calc.exchange_rates) or cb_rates
+
+    # «Цена для КП»: пусто/None — по умолчанию равна итогу.
+    quote_price = None
+    if data.get('quote_price') not in (None, ''):
+        quote_price = _q(_to_decimal(data.get('quote_price')))
+        if quote_price is None or quote_price < 0:
+            raise ValueError('Некорректная цена для КП')
+        if quote_price > MAX_QUOTE_PRICE:
+            raise ValueError('Цена для КП слишком большая')
+
+    created_by = None
+    is_new = calc is None
+    if is_new:
+        if (user is not None and getattr(user, 'is_authenticated', False)
+                and getattr(user, 'pk', None)):
+            created_by = user
         calc = PriceCalculation.objects.create(
             assembly=assembly,
             name=name,
+            document_date=document_date,
+            comment=comment,
             currency=currency,
             price_variety=price_variety,
-            rates_date=rates_date,
+            rates_date=cb_snapshot_date,
             exchange_rates=_rates_to_json(rates),
+            cb_rates=_rates_to_json(cb_rates),
+            quote_price=quote_price,
             created_by=created_by,
         )
     else:
         calc.name = name
+        calc.document_date = document_date
+        calc.comment = comment
         calc.currency = currency
         calc.price_variety = price_variety
-        calc.rates_date = rates_date
+        calc.rates_date = cb_snapshot_date
         calc.exchange_rates = _rates_to_json(rates)
+        calc.cb_rates = _rates_to_json(cb_rates)
+        calc.quote_price = quote_price
         calc.save()
 
     raw_items = data.get('items')
@@ -476,18 +720,52 @@ def save_price_calculation(assembly, data, user=None):
     if not isinstance(raw_items, list):
         raise ValueError('items должен быть списком')
 
-    sku_ids = {_to_int(raw.get('sku_id')) for raw in raw_items
-               if isinstance(raw, dict) and raw.get('sku_id')}
-    sku_ids.discard(None)
+    sku_ids = set()
+    cur_ids = set()
+    base_cur_ids = set()
+    for raw in raw_items:
+        if not isinstance(raw, dict):
+            continue
+        for key, target in (('sku_id', sku_ids),
+                            ('supplier_currency_id', cur_ids),
+                            ('base_currency_id', base_cur_ids)):
+            parsed_id = _to_int(raw.get(key))
+            if parsed_id:
+                target.add(parsed_id)
     existing_skus = set(
         SKU.objects.filter(pk__in=sku_ids).values_list('pk', flat=True)
     ) if sku_ids else set()
-    cur_ids = {_to_int(raw.get('supplier_currency_id')) for raw in raw_items
-               if isinstance(raw, dict) and raw.get('supplier_currency_id')}
-    cur_ids.discard(None)
     existing_currencies = set(
-        Currency.objects.filter(pk__in=cur_ids).values_list('pk', flat=True)
-    ) if cur_ids else set()
+        Currency.objects.filter(pk__in=cur_ids | base_cur_ids).values_list('pk', flat=True)
+    ) if (cur_ids or base_cur_ids) else set()
+    currency_codes = dict(Currency.objects.values_list('id', 'code'))
+    target_currency_code = currency.code if currency else 'RUB'
+
+    # Строки из сборки не удаляются; удалять можно только добавленные вручную.
+    assembly_lines_map = {}
+    for line in assembly_lines(assembly):
+        if line.get('sku_id'):
+            assembly_lines_map[line['sku_id']] = line.get('code') or str(line['sku_id'])
+    assembly_sku_ids = set(assembly_lines_map)
+    prev_non_manual = {}
+    if calc is not None:
+        for old in calc.items.all():
+            if not old.is_manual and old.sku_id:
+                prev_non_manual[old.sku_id] = old.code or str(old.sku_id)
+    payload_sku_ids = {
+        _to_int(raw.get('sku_id'))
+        for raw in raw_items if isinstance(raw, dict) and raw.get('sku_id')
+    }
+    missing = sorted(set(prev_non_manual) - payload_sku_ids)
+    if not missing and is_new:
+        # Первое сохранение: строки из сборки тоже не должны пропадать.
+        missing = sorted(assembly_sku_ids - payload_sku_ids)
+    if missing:
+        labels = ', '.join(
+            prev_non_manual.get(sid) or assembly_lines_map.get(sid) or str(sid)
+            for sid in missing[:5]
+        )
+        raise ValueError(f'Нельзя удалить строки из сборки: {labels}')
 
     calc.items.all().delete()
     to_create = []
@@ -498,30 +776,93 @@ def save_price_calculation(assembly, data, user=None):
         qty = int(qty_dec) if qty_dec is not None else 1
         if qty < 0:
             qty = 0
-        price_no_discount = _q(_to_decimal(raw.get('price_no_discount')))
-        discount = _clamp_pct(raw.get('discount_pct'))
-        price = _compute_price(price_no_discount, discount)
-        line_sum = _q(price * qty) if price is not None else None
-        sku_id = _to_int(raw.get('sku_id'))
-        sku_id = sku_id if sku_id in existing_skus else None
+        raw_sku_id = _to_int(raw.get('sku_id'))
+        sku_id = raw_sku_id if raw_sku_id in existing_skus else None
+        kind = str(raw.get('kind') or '').strip().lower()
+        if kind not in ('sku', 'text'):
+            kind = 'sku' if sku_id else 'text'
+        if kind == 'sku' and not sku_id:
+            kind = 'text'
+        code = str(raw.get('code') or '')[:255]
+        row_name = str(raw.get('name') or '')
+        if kind == 'text' and not row_name.strip():
+            raise ValueError(f'Строка {idx}: укажите наименование текстовой строки')
+        # Признак «ручная строка» вычисляется только на сервере по составу
+        # сборки (первое сохранение) или по предыдущей записи; клиентский
+        # is_manual игнорируется, иначе строку сборки можно было бы выдать
+        # за ручную и затем удалить.
+        if kind == 'text':
+            is_manual = True
+        elif is_new:
+            is_manual = not (sku_id and sku_id in assembly_sku_ids)
+        else:
+            is_manual = not (sku_id and sku_id in prev_non_manual)
+
+        base_currency_id = _to_int(raw.get('base_currency_id'))
+        base_currency_id = (base_currency_id
+                            if base_currency_id in existing_currencies else None)
         sup_cur_id = _to_int(raw.get('supplier_currency_id'))
         sup_cur_id = sup_cur_id if sup_cur_id in existing_currencies else None
+
+        price_no_discount = _q(_to_decimal(raw.get('price_no_discount')))
+        source = str(raw.get('price_source') or '').strip().lower()
+        if source not in ('db', 'calculator', 'manual'):
+            source = 'manual'
+        base_price = _q(_to_decimal(raw.get('base_price')))
+        base_code = currency_codes.get(base_currency_id) if base_currency_id else None
+        supplier_price = _q(_to_decimal(raw.get('supplier_price')))
+        supplier_code = currency_codes.get(sup_cur_id) if sup_cur_id else None
+        markup = _clamp_markup(raw.get('markup_pct'))
+        if base_price is not None and abs(base_price) > MAX_ROW_MONEY:
+            raise ValueError(f'Строка {idx}: цена из БД слишком большая')
+        if price_no_discount is not None and abs(price_no_discount) > MAX_ROW_MONEY:
+            raise ValueError(f'Строка {idx}: цена без скидки слишком большая')
+        if supplier_price is not None and abs(supplier_price) > MAX_ROW_MONEY:
+            raise ValueError(f'Строка {idx}: цена поставщика слишком большая')
+        base_price_rub = _q(_to_decimal(raw.get('base_price_rub')))
+        if base_price_rub is not None and abs(base_price_rub) > MAX_ROW_MONEY:
+            raise ValueError(f'Строка {idx}: цена из БД в ₽ слишком большая')
+        # Пересчёт по действующим курсам: строки, пришедшие из БД или
+        # калькулятора, перечитываются из исходных цен. Ручные строки заданы
+        # в валюте КП и от курсов не зависят — их не трогаем.
+        if source == 'db' and base_price is not None and base_code:
+            converted = _q(convert_amount(base_price, base_code, target_currency_code, rates))
+            if converted is not None:
+                price_no_discount = converted
+        elif source == 'calculator' and supplier_price is not None and supplier_code:
+            computed = compute_price_no_discount(
+                supplier_price, supplier_code, target_currency_code, markup, rates,
+            )
+            if computed is not None:
+                price_no_discount = computed
+        discount = _clamp_pct(raw.get('discount_pct'))
+        price = _compute_price(price_no_discount, discount)
+        if price is not None and abs(price) > MAX_ROW_MONEY:
+            raise ValueError(f'Строка {idx}: цена слишком большая')
+        line_sum = _q(price * qty) if price is not None else None
+        if line_sum is not None and abs(line_sum) > MAX_QUOTE_PRICE:
+            raise ValueError(f'Строка {idx}: сумма слишком большая')
         to_create.append(PriceCalculationItem(
             calculation=calc,
             n=idx,
+            kind=kind,
+            is_manual=is_manual,
             sku_id=sku_id,
-            code=str(raw.get('code') or '')[:255],
-            name=str(raw.get('name') or ''),
+            code=code,
+            name=row_name,
             path=str(raw.get('path') or '')[:256],
             quantity=qty,
-            base_price_rub=_q(_to_decimal(raw.get('base_price_rub'))),
+            base_price=base_price,
+            base_currency_id=base_currency_id,
+            base_price_rub=base_price_rub,
             price_no_discount=price_no_discount,
+            price_source=source,
             discount_pct=discount,
             price=price,
             sum=line_sum,
-            supplier_price=_q(_to_decimal(raw.get('supplier_price'))),
+            supplier_price=supplier_price,
             supplier_currency_id=sup_cur_id,
-            markup_pct=_clamp_markup(raw.get('markup_pct')),
+            markup_pct=markup,
         ))
     if to_create:
         PriceCalculationItem.objects.bulk_create(to_create)

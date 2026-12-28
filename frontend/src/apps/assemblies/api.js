@@ -17,6 +17,7 @@ export default {
   price(id, params = {}) { return api.get(`${B}/${id}/price/`, { params }) },
   savePriceCalculation(id, data) { return api.post(`${B}/${id}/price-calculations/`, data) },
   deletePriceCalculation(id, data) { return api.delete(`${B}/${id}/price-calculations/`, { data }) },
+  priceSkuSearch(id, params = {}) { return api.get(`${B}/${id}/price/sku-search/`, { params }) },
   applyPrices(id, data) { return api.post(`${B}/${id}/price/apply/`, data) },
   priceDocument(id, data) { return api.post(`${B}/${id}/price-document/`, data) },
   complexDocuments(params = {}) { return api.get('/admin/prices/complex-documents/', { params }) },
