@@ -127,15 +127,13 @@
                 <th>Цена, {{ data.currency_symbol }}</th>
                 <th>Сумма, {{ data.currency_symbol }}</th>
                 <th>Срок изготовления</th>
-                <th title="Скрывать артикул и бренд в КП">Скрыть арт./бренд</th>
                 <th>Калькулятор</th>
                 <th></th>
               </tr>
             </thead>
             <tbody>
+              <template v-for="(item, idx) in items" :key="item._key">
               <tr
-                v-for="(item, idx) in items"
-                :key="item._key"
                 :class="{ 'no-price': toNum(item.price_no_discount) == null, 'manual-row': item.is_manual }"
               >
                 <td>{{ idx + 1 }}</td>
@@ -200,14 +198,6 @@
                     <option value="working">раб. дн.</option>
                   </select>
                 </td>
-                <td class="hide-cell">
-                  <input
-                    v-model="item.hide_article_brand"
-                    type="checkbox"
-                    title="Не выводить артикул и бренд в КП"
-                    @change="markDirty"
-                  />
-                </td>
                 <td class="supplier-cell">
                   <span v-if="item.supplier_price != null" class="supplier-info">
                     {{ fmt(item.supplier_price) }} {{ item.supplier_currency_code || '' }}<template v-if="item.markup_pct != null"> +{{ item.markup_pct }}%</template>
@@ -223,6 +213,24 @@
                   >✕</button>
                 </td>
               </tr>
+              <tr class="quotation-flags-row">
+                <td :colspan="12">
+                  <span class="qp-flags-label">Для КП:</span>
+                  <label class="qp-flag">
+                    <input v-model="item.hide_in_quotation" type="checkbox" @change="markDirty" />
+                    <span>Не выводить в КП</span>
+                  </label>
+                  <label class="qp-flag">
+                    <input v-model="item.hide_article_in_quotation" type="checkbox" @change="markDirty" />
+                    <span>Не показывать в КП артикул</span>
+                  </label>
+                  <label class="qp-flag">
+                    <input v-model="item.hide_brand_in_quotation" type="checkbox" @change="markDirty" />
+                    <span>Не показывать в КП бренд</span>
+                  </label>
+                </td>
+              </tr>
+              </template>
             </tbody>
           </table>
         </div>
@@ -623,7 +631,9 @@ function normalizeItem(it) {
     quantity: it.quantity ?? 1,
     lead_time_value: it.lead_time_value ?? null,
     lead_time_unit: it.lead_time_unit || 'calendar',
-    hide_article_brand: !!it.hide_article_brand,
+    hide_in_quotation: !!it.hide_in_quotation,
+    hide_article_in_quotation: !!it.hide_article_in_quotation,
+    hide_brand_in_quotation: !!it.hide_brand_in_quotation,
   }
 }
 
@@ -737,7 +747,9 @@ function addSkuRow(sku) {
     markup_pct: null,
     lead_time_value: null,
     lead_time_unit: 'calendar',
-    hide_article_brand: false,
+    hide_in_quotation: false,
+    hide_article_in_quotation: false,
+    hide_brand_in_quotation: false,
   })
   skuQuery.value = ''
   skuResults.value = []
@@ -770,7 +782,9 @@ function addTextRow() {
     markup_pct: null,
     lead_time_value: null,
     lead_time_unit: 'calendar',
-    hide_article_brand: false,
+    hide_in_quotation: false,
+    hide_article_in_quotation: false,
+    hide_brand_in_quotation: false,
   })
   newText.code = ''
   newText.name = ''
@@ -818,7 +832,9 @@ function buildItemsPayload() {
     markup_pct: toNum(it.markup_pct),
     lead_time_value: toNum(it.lead_time_value),
     lead_time_unit: it.lead_time_unit || 'calendar',
-    hide_article_brand: !!it.hide_article_brand,
+    hide_in_quotation: !!it.hide_in_quotation,
+    hide_article_in_quotation: !!it.hide_article_in_quotation,
+    hide_brand_in_quotation: !!it.hide_brand_in_quotation,
   }))
 }
 
@@ -1046,6 +1062,9 @@ defineExpose({ reload, load })
 .lead-input { width: 64px; }
 .lead-unit { padding: 2px 3px; border: 1px solid #cbd5e1; border-radius: 4px; font-size: 0.72rem; margin-left: 2px; }
 .hide-cell { text-align: center; }
+.quotation-flags-row td { background: #f8fafc; padding: 3px 8px; font-size: 0.72rem; color: #475569; border-top: none; }
+.qp-flags-label { font-weight: 600; margin-right: 10px; }
+.qp-flag { display: inline-flex; align-items: center; gap: 4px; margin-right: 12px; cursor: pointer; }
 .supplier-info { font-size: 0.7rem; color: #6b7280; }
 
 .price-total { margin-top: 6px; display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 10px; font-size: 0.95rem; }

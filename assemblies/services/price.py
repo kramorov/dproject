@@ -363,7 +363,8 @@ def _make_item(*, n, sku_id, code, name, path, quantity, kind='sku',
                supplier_price=None, supplier_currency_id=None,
                supplier_currency_code=None, markup_pct=None,
                lead_time_value=None, lead_time_unit='calendar',
-               hide_article_brand=False):
+               hide_in_quotation=False, hide_article_in_quotation=False,
+               hide_brand_in_quotation=False):
     discount = _clamp_pct(discount_pct)
     lead_time_value = _to_int(lead_time_value)
     if lead_time_value is not None:
@@ -403,7 +404,9 @@ def _make_item(*, n, sku_id, code, name, path, quantity, kind='sku',
         'lead_time_value': lead_time_value,
         'lead_time_unit': lead_time_unit,
         'lead_time_label': format_lead_time(lead_time_value, lead_time_unit),
-        'hide_article_brand': bool(hide_article_brand),
+        'hide_in_quotation': bool(hide_in_quotation),
+        'hide_article_in_quotation': bool(hide_article_in_quotation),
+        'hide_brand_in_quotation': bool(hide_brand_in_quotation),
     }
 
 
@@ -517,7 +520,9 @@ def _saved_items(calculation):
             markup_pct=it.markup_pct,
             lead_time_value=it.lead_time_value,
             lead_time_unit=it.lead_time_unit,
-            hide_article_brand=it.hide_article_brand,
+            hide_in_quotation=it.hide_in_quotation,
+            hide_article_in_quotation=it.hide_article_in_quotation,
+            hide_brand_in_quotation=it.hide_brand_in_quotation,
         ))
     return items
 
@@ -930,7 +935,18 @@ def save_price_calculation(assembly, data, user=None):
         lead_time_unit = str(raw.get('lead_time_unit') or 'calendar').strip().lower()
         if lead_time_unit not in LEAD_TIME_UNITS:
             lead_time_unit = 'calendar'
-        hide_article_brand = _to_bool(raw.get('hide_article_brand'))
+        hide_in_quotation = _to_bool(raw.get('hide_in_quotation'))
+        has_new_flags = (
+            'hide_article_in_quotation' in raw or 'hide_brand_in_quotation' in raw
+        )
+        if has_new_flags:
+            hide_article_in_quotation = _to_bool(raw.get('hide_article_in_quotation'))
+            hide_brand_in_quotation = _to_bool(raw.get('hide_brand_in_quotation'))
+        else:
+            # Совместимость со старым единым флагом: «не показывать артикул и бренд».
+            legacy = _to_bool(raw.get('hide_article_brand'))
+            hide_article_in_quotation = legacy
+            hide_brand_in_quotation = legacy
         if base_price is not None and abs(base_price) > MAX_ROW_MONEY:
             raise ValueError(f'Строка {idx}: цена из БД слишком большая')
         if price_no_discount is not None and abs(price_no_discount) > MAX_ROW_MONEY:
@@ -983,7 +999,9 @@ def save_price_calculation(assembly, data, user=None):
             markup_pct=markup,
             lead_time_value=lead_time_value,
             lead_time_unit=lead_time_unit,
-            hide_article_brand=hide_article_brand,
+            hide_in_quotation=hide_in_quotation,
+            hide_article_in_quotation=hide_article_in_quotation,
+            hide_brand_in_quotation=hide_brand_in_quotation,
         ))
     if to_create:
         PriceCalculationItem.objects.bulk_create(to_create)

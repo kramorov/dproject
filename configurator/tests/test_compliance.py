@@ -1589,7 +1589,8 @@ class PriceServiceTest(_ComplianceBase):
             'price_variety_id': data['price_variety_id'],
             'items': [{
                 'sku_id': sku.id, 'price_no_discount': 100, 'quantity': 2,
-                'hide_article_brand': True,
+                'hide_article_in_quotation': True,
+                'hide_brand_in_quotation': True,
                 'lead_time_value': 3, 'lead_time_unit': 'calendar',
             }],
         })
@@ -1612,11 +1613,12 @@ class PriceServiceTest(_ComplianceBase):
             for r in spec['rows']
         ))
 
-        # Без опции «Не выводить артикул» артикул остаётся.
-        preview2 = build_assembly_quotation_preview(a, calculation=calc, options={
+        # Без опции «Не выводить артикул» (глобальной) артикул остаётся —
+        # если на строке нет флага «Не показывать в КП артикул».
+        preview3 = build_assembly_quotation_preview(a, options={
             'hide_article': False, 'specification': False, 'table_composition': True,
         })
-        self.assertEqual(preview2['table']['rows'][0]['article'], sku.code)
+        self.assertEqual(preview3['table']['rows'][0]['article'], sku.code)
 
     def _auth_client(self):
         """APIClient с профилем administrators (права configurator.rules/admin.prices)."""
@@ -1684,8 +1686,8 @@ class PriceServiceTest(_ComplianceBase):
         full = sku_description(sku, hide_article=False)
         if brand and brand.lower() not in full.lower():
             self.skipTest('у SKU 408 нет литерального бренда в шаблоне')
-        hidden = sku_description(sku, hide_article=True)
-        hidden_name = sku_name(sku, hide_article=True)
+        hidden = sku_description(sku, hide_article=True, hide_brand=True)
+        hidden_name = sku_name(sku, hide_article=True, hide_brand=True)
         self.assertNotIn(brand.lower(), hidden.lower())
         self.assertNotIn(brand.lower(), hidden_name.lower())
         self.assertNotIn((sku.code or '').lower(), hidden.lower())
@@ -1693,7 +1695,7 @@ class PriceServiceTest(_ComplianceBase):
     def test_hide_article_filters_spec_brand_in_series_and_article(self):
         """Спецификация: бренд в значении «Серия» и строка «Артикул» скрываются."""
         from commercial.services.assembly_quotation_preview import (
-            _build_specifications, sku_brand_name,
+            _build_specifications, _sku_quotation_flags, sku_brand_name,
         )
         from sku.models import SKU
 
@@ -1702,8 +1704,10 @@ class PriceServiceTest(_ComplianceBase):
             self.skipTest('нет SKU 408')
         brand = sku_brand_name(sku)
         items = [{'sku_id': sku.id, 'kind': 'sku', 'code': sku.code,
-                  'name': sku.name, 'quantity': 1, 'hide_article_brand': True}]
-        spec = _build_specifications(items, {sku.id})[0]
+                  'name': sku.name, 'quantity': 1,
+                  'hide_article_in_quotation': True,
+                  'hide_brand_in_quotation': True}]
+        spec = _build_specifications(items, set(), _sku_quotation_flags(items))[0]
         self.assertFalse(any(
             (r.get('label') or '').strip().lower() in ('бренд', 'brand')
             for r in spec['rows']
@@ -1722,11 +1726,11 @@ class PriceServiceTest(_ComplianceBase):
 
         items = [
             {'sku_id': 408, 'kind': 'sku', 'code': 'CMC-10M-8R', 'name': 'x',
-             'quantity': 1, 'hide_article_brand': True},
+             'quantity': 1, 'hide_article_in_quotation': True},
             {'sku_id': 408, 'kind': 'sku', 'code': 'CMC-10M-8R', 'name': 'x',
-             'quantity': 2, 'hide_article_brand': False},
+             'quantity': 2, 'hide_article_in_quotation': False},
         ]
-        hidden = _hidden_row_indexes(items, True)
+        hidden = _hidden_row_indexes(items)
         table = _build_table(items, {'lead_time': False}, hidden)
         self.assertEqual(table['rows'][0]['article'], '')
         self.assertTrue(table['rows'][0]['hide_article'])
@@ -1735,7 +1739,7 @@ class PriceServiceTest(_ComplianceBase):
 
     def test_hide_article_applies_to_compliance_and_certificates(self):
         from commercial.services.assembly_quotation_preview import (
-            _build_certificates, _hidden_sku_ids,
+            _build_certificates, _hidden_sku_ids, _sku_quotation_flags,
         )
         from sku.models import SKU
 
@@ -1743,11 +1747,108 @@ class PriceServiceTest(_ComplianceBase):
         if sku is None:
             self.skipTest('нет SKU 9124')
         items = [{'sku_id': sku.id, 'kind': 'sku', 'code': sku.code,
-                  'name': sku.name, 'quantity': 1, 'hide_article_brand': True}]
-        hidden_ids = _hidden_sku_ids(items, True)
-        certs = _build_certificates(items, hidden_ids)
+                  'name': sku.name, 'quantity': 1,
+                  'hide_article_in_quotation': True}]
+        hidden_ids = _hidden_sku_ids(items)
+        flags = _sku_quotation_flags(items)
+        certs = _build_certificates(items, hidden_ids, flags)
         self.assertEqual(certs[0]['article'], '')
         self.assertTrue(certs[0]['hide_article'])
+
+    def test_quotation_flags_three_checkboxes(self):
+        """Три флага строки калькуляции: не выводить / скрыть артикул / скрыть бренд."""
+        from commercial.services.assembly_quotation_preview import (
+            _build_certificates, _build_specifications, _build_table,
+            sku_brand_name,
+        )
+        from sku.models import SKU
+
+        sku = SKU.objects.select_related('brand').filter(pk=408).first()
+        if sku is None:
+            self.skipTest('нет SKU 408')
+        brand = sku_brand_name(sku)
+        base_item = {
+            'sku_id': sku.id, 'kind': 'sku', 'code': sku.code,
+            'name': sku.name, 'quantity': 1,
+        }
+        # «Не выводить в КП» — строка исключается из таблицы и секций.
+        hidden_item = {**base_item, 'hide_in_quotation': True}
+        table = _build_table([hidden_item], {'lead_time': False})
+        self.assertEqual(table['rows'], [])
+        self.assertEqual(_build_specifications([hidden_item], {sku.id}), [])
+        self.assertEqual(_build_certificates([hidden_item], {sku.id}), [])
+        # Только артикул скрыт: бренд остаётся.
+        art_item = {**base_item, 'hide_article_in_quotation': True}
+        row = _build_table([art_item], {'lead_time': False})['rows'][0]
+        self.assertEqual(row['article'], '')
+        self.assertTrue(row['hide_article'])
+        self.assertFalse(row['hide_brand'])
+        self.assertNotIn(sku.code, row['description'] or '')
+        # Только бренд скрыт: артикул остаётся, бренд исчезает из описания.
+        brand_item = {**base_item, 'hide_brand_in_quotation': True}
+        row = _build_table([brand_item], {'lead_time': False})['rows'][0]
+        self.assertEqual(row['article'], sku.code)
+        self.assertFalse(row['hide_article'])
+        self.assertTrue(row['hide_brand'])
+        if brand:
+            self.assertNotIn(brand.lower(), (row['description'] or '').lower())
+
+    def test_quotation_flags_saved_in_calculation(self):
+        sku = self._sku('__flags-sku', 'Флаги КП')
+        a = self._assembly_with_skus(sku)
+        data = build_assembly_price(a)
+        calc = save_price_calculation(a, {
+            'currency_id': data['currency_id'],
+            'price_variety_id': data['price_variety_id'],
+            'items': [{
+                'sku_id': sku.id, 'price_no_discount': 10, 'quantity': 1,
+                'hide_in_quotation': True,
+                'hide_article_in_quotation': True,
+                'hide_brand_in_quotation': True,
+            }],
+        })
+        item = calc.items.first()
+        self.assertTrue(item.hide_in_quotation)
+        self.assertTrue(item.hide_article_in_quotation)
+        self.assertTrue(item.hide_brand_in_quotation)
+        rebuilt = build_assembly_price(a, calculation=calc)
+        ri = rebuilt['items'][0]
+        self.assertTrue(ri['hide_in_quotation'])
+        self.assertTrue(ri['hide_article_in_quotation'])
+        self.assertTrue(ri['hide_brand_in_quotation'])
+        # В таблице калькуляции строка присутствует, флаги видны.
+        self.assertTrue(any(it['hide_in_quotation'] for it in rebuilt['items']))
+
+    def test_legacy_hide_article_brand_maps_to_both_flags(self):
+        sku = self._sku('__legacy-flags-sku', 'Легаси флаги')
+        a = self._assembly_with_skus(sku)
+        data = build_assembly_price(a)
+        calc = save_price_calculation(a, {
+            'currency_id': data['currency_id'],
+            'price_variety_id': data['price_variety_id'],
+            'items': [{
+                'sku_id': sku.id, 'price_no_discount': 10, 'quantity': 1,
+                'hide_article_brand': True,
+            }],
+        })
+        item = calc.items.first()
+        self.assertTrue(item.hide_article_in_quotation)
+        self.assertTrue(item.hide_brand_in_quotation)
+        self.assertFalse(item.hide_in_quotation)
+        # Явные новые флаги (в т.ч. False) перекрывают legacy-ключ.
+        calc2 = save_price_calculation(a, {
+            'currency_id': data['currency_id'],
+            'price_variety_id': data['price_variety_id'],
+            'items': [{
+                'sku_id': sku.id, 'price_no_discount': 10, 'quantity': 1,
+                'hide_article_brand': True,
+                'hide_article_in_quotation': False,
+                'hide_brand_in_quotation': False,
+            }],
+        })
+        item2 = calc2.items.first()
+        self.assertFalse(item2.hide_article_in_quotation)
+        self.assertFalse(item2.hide_brand_in_quotation)
 
     def test_hide_article_brand_parses_string_false(self):
         """Строка «false»/«0» в hide_article_brand не превращается в True."""

@@ -36,7 +36,7 @@
 
 **Удаление сборок** (2026-12-23): `assemblies/services/delete.py::delete_assemblies(ids)` — транзакционно; компоненты каскадом, внешние ссылки (`CartItem`, `RequestGoodsItem`, `ComponentRequirement.assembly_ref`) — `SET_NULL`. Эндпоинты `DELETE /assemblies/{id}/` и `POST /assemblies/bulk-delete/` защищены `SystemObjectPermission` (`configurator.rules`, `edit`).
 
-**Анализ соответствия** (2026-12-23): `configurator/services/compliance.py` — по каждому активному компоненту таблица «Требование / Откуда пришло / Значение в фильтре / Значение выбранного параметра / Оценка». Оценка: exact/compatible/mismatch по типам фильтров (`ip_rank`, `exd_compatible` с `*_exact`, `thread/function_compatible`, directional), материалы — по эвристической шкале `MATERIAL_RANKS` со справочником из `fd.source_model`. PA-ветка — отдельная схема параметров и `PneumaticActuatorCatalogItem`.
+**Анализ соответствия** (2026-12-23): `configurator/services/compliance.py` — по каждому активному компоненту таблица «Требование / Откуда пришло / Значение в фильтре / Значение выбранного параметра / Оценка». Оценка: exact/compatible/mismatch по типам фильтров (`ip_rank`, `exd_compatible` с `*_exact`, `thread/function_compatible`, directional), материалы — по эвристической шкале `MATERIAL_RANKS` со справочником из `fd.source_model`. PA-ветка — отдельная схема параметров и `PneumaticActuatorCatalogItem`. С 2026-12-29 узлы-контейнеры — тип-слоты аксессуаров (`accessory_meta.kind='slot'`) и родительские узлы без собственного выбора (`selected_sku`/`selected_product_specs` пусты) — в выдачу не попадают: анализ ведётся по вложенным компонентам, без карточек-дублей «Компонент не выбран» (в т.ч. в предпросмотре КП).
 
 **Калькуляция цены** (2026-12-28): `PriceCalculation` доработан в «Калькуляцию цены»
 (миграция `assemblies/0011_price_calculation_document`): шапка — `document_date`, `comment`,
@@ -91,21 +91,35 @@ API — `price/views/complex_document.py`; фронт — вкладка «Ус�
 
 **Срок изготовления, скрытие артикула/бренда, предпросмотр КП** (2026-12-28, часть 2):
 - `PriceCalculationItem` (миграция `assemblies/0013_...`): `lead_time_value`
-  (0 → «в наличии», null → не указан), `lead_time_unit` (`calendar`/`working`),
-  `hide_article_brand`. Рабочие дни считаются Пн–Пт (производственного календаря
+  (0 → «в наличии», null → не указан), `lead_time_unit` (`calendar`/`working`).
+  Рабочие дни считаются Пн–Пт (производственного календаря
   праздников в проекте нет); общий срок — max по строкам в календарных днях
   (`lead_time_total_days` / `lead_time_total_label`). Формат — `format_lead_time` /
   `format_calendar_days` (`assemblies/services/price.py`).
+- **Флаги КП на строке калькуляции** (2026-12-29, миграция `assemblies/0014_...`):
+  вместо `hide_article_brand` — три независимых флага: `hide_in_quotation`
+  («Не выводить в КП»), `hide_article_in_quotation` («Не показывать в КП артикул»),
+  `hide_brand_in_quotation` («Не показывать в КП бренд»). Калькуляция — внутренний
+  документ, в ней все строки видны всегда; флаги читает только КП. Перенос старого
+  флага: `hide_article_brand=True` → оба флага скрытия; в payload
+  `save_price_calculation` legacy-ключ принимается, если не пришли новые. SKU
+  исключается из секций КП (спецификации, описания, анализ, сертификаты), если все
+  его строки «не выводить»; один SKU в двух строках — скрытие построчное (таблица).
+  Фронт — под строкой расчёта компактная строка «Для КП:» с тремя чек-боксами.
 - Предпросмотр КП (для отладки вместо .docx): `commercial/services/assembly_quotation_preview.py`
   — `build_assembly_quotation_preview(assembly, calculation=None, options=None)` собирает
   секции по опциям `OPTION_DEFS`: таблица состава (без цен комплектующих), срок
   изготовления, анализ соответствия, описание компонентов (порты/отверстия → purpose,
   role_label, thread_name + найденный SKU из `accessory_meta`), спецификация
-  (`_extract_spec_rows`), пакет сертификатов. Скрытие артикула/бренда: опция
-  `hide_article` + `hide_article_brand` строки — артикул/бренд не выводятся в таблице
-  (построчно), описании, спецификации, анализе и сертификатах; `_strip_tokens` ловит
+  (`_extract_spec_rows`), пакет сертификатов. Скрытие артикула/бренда: три флага строки
+  (`hide_in_quotation`/`hide_article_in_quotation`/`hide_brand_in_quotation`) +
+  глобальная опция `hide_article`; `_strip_tokens(text, sku, hide_article, hide_brand)`
+  и `sku_name`/`sku_description` скрывают артикул и бренд по отдельности и ловят
   бренд, вписанный в шаблон литералом (`Hy-Lock`), и бренд в значении «Серия»;
-  `_to_bool` — «false»/«0» ≠ True.
+  `_sku_quotation_flags` агрегирует флаги по SKU; `_to_bool` — «false»/«0» ≠ True.
+  `.docx` (`commercial/services/assembly_quotation.py`) читает те же флаги: строки «не выводить»
+  пропускаются, артикул/бренд скрываются (sku_map по union assembly_lines и строк
+  расчёта — ручные SKU тоже работают), спецификации — через `_build_specifications`.
 - `build_quotation_certificates_zip`: уникальные SKU → активные `cert_docs` серии →
   email-вариант PDF → ZIP `certificates_assembly_{id}.zip`.
 - API: `GET .../quotation/preview/` (JSON, `calculation_id` + опции) и
@@ -113,15 +127,20 @@ API — `price/views/complex_document.py`; фронт — вкладка «Ус�
   (`configurator.rules:view` ИЛИ `admin.prices:view`), аноним → 403.
   Номер в предпросмотре — `peek_quotation_number()` (без инкремента, соответствует
   `generate_quotation_number(None, None)`).
-- Фронт: колонки «Срок изготовления» и «Скрыть арт./бренд» в `PriceCalculationPanel.vue`;
-  попап `QuotationPreviewModal.vue` (закрывается только по кнопкам, панель чек-боксов,
-  кнопка скачивания ZIP сертификатов), кнопка «Предпросмотр КП» на вкладке
-  «Формирование КП».
+- Фронт: `PriceCalculationPanel.vue` — колонка «Срок изготовления» и строка
+  «Для КП:» под строкой расчёта с тремя чек-боксами (внутри
+  `<template v-for>`); попап `QuotationPreviewModal.vue` (закрывается только по кнопкам,
+  панель чек-боксов, кнопка скачивания ZIP сертификатов), кнопка «Предпросмотр КП» на
+  вкладке «Формирование КП».
 - Спецификации КП строятся по шаблону `EquipmentType.spec_template` (приоритет —
   `model_line.spec_template`).
 - ⏳ Отдельная задача: включить «Цену для КП» / округлённую сумму в форму КП;
   производственный календарь праздников; размещение пакета сертификатов на медиа-
   сервере с ограниченным сроком.
+- ⏳ Цепочка «подбор → калькуляция → КП»: один подбор → N калькуляций
+  (`PriceCalculation.assembly`), КП пока не сохраняется как документ (генерируется
+  по `calculation_id` на лету); привязка КП к `ClientRequest`/нескольким подборам —
+  открытая развилка.
 
 Что из прежнего плана **ещё не сделано** — см. раздел «Осталось».
 

@@ -108,7 +108,7 @@
               <div v-for="d in preview.descriptions" :key="d.component_id" class="qp-desc-block">
                 <div class="qp-desc-head">
                   <strong v-if="!d.hide_article"><code>{{ d.article }}</code></strong>
-                  <strong v-if="!d.hide_article && d.brand"> · {{ d.brand }}</strong>
+                  <strong v-if="!d.hide_brand && d.brand"> · {{ d.brand }}</strong>
                   <span> — {{ d.name }}</span>
                   <span class="qp-qty">× {{ d.quantity }}</span>
                 </div>

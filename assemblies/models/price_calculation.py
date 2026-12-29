@@ -217,7 +217,7 @@ class PriceCalculationItem(models.Model):
         verbose_name='Наценка, %',
     )
 
-    # ── Срок изготовления и скрытие артикула/бренда в КП ──
+    # ── Срок изготовления и скрытие в КП на позицию ──
     # Число + единица (календарные/рабочие дни). 0 — «в наличии».
     lead_time_value = models.PositiveSmallIntegerField(
         null=True, blank=True,
@@ -230,10 +230,22 @@ class PriceCalculationItem(models.Model):
         default=LeadTimeUnit.CALENDAR,
         verbose_name='Единица срока изготовления',
     )
-    hide_article_brand = models.BooleanField(
+    # Флаги формирования КП на позицию. Калькуляция — внутренний документ,
+    # в ней строки видны всегда; флаги читает только КП.
+    hide_in_quotation = models.BooleanField(
         default=False,
-        verbose_name='Скрывать артикул и бренд',
-        help_text='Не выводить {model_code} и {brand} в КП для этой строки',
+        verbose_name='Не выводить в КП',
+        help_text='Строка не выводится в КП на позицию (все секции)',
+    )
+    hide_article_in_quotation = models.BooleanField(
+        default=False,
+        verbose_name='Не показывать в КП артикул',
+        help_text='Не выводить артикул в КП на позицию',
+    )
+    hide_brand_in_quotation = models.BooleanField(
+        default=False,
+        verbose_name='Не показывать в КП бренд',
+        help_text='Не выводить бренд в КП на позицию',
     )
 
     class Meta:

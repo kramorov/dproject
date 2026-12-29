@@ -1382,3 +1382,31 @@ runtests.py 57 OK, manage.py check OK,
 - `build_assembly_quotation_preview(549, compliance=True)` — 5 компонентов (без слотов).
 - `python configurator/tests/runtests.py` — 133 OK (skipped=1), EXIT=0.
 - `python manage.py check` — no issues.
+
+## Сессия 2026-12-29 (часть 2) — флаги КП на строке калькуляции
+
+- `PriceCalculationItem`: вместо `hide_article_brand` три флага — `hide_in_quotation`
+  («Не выводить в КП»), `hide_article_in_quotation` («Не показывать в КП артикул»),
+  `hide_brand_in_quotation` («Не показывать в КП бренд»).
+  Миграция `assemblies/0014_quotation_flags_position_quotation.py` (переносит старый
+  флаг в два новых; применена к локальной БД).
+- `assemblies/services/price.py`: `_make_item`/`_calc_items`/`save_price_calculation`
+  отдают и сохраняют три флага; `hide_article_brand` в payload принимается как legacy.
+- `commercial/services/assembly_quotation_preview.py`: `_strip_tokens`/`sku_name`/
+  `sku_description` умеют скрывать артикул и бренд по отдельности; `_sku_quotation_flags`
+  агрегирует флаги по SKU (SKU исключается из секций, если все его строки «не выводить»);
+  таблица, анализ, описания, спецификации, сертификаты и ZIP учитывают флаги.
+- `commercial/services/assembly_quotation.py` (.docx): строки «не выводить» пропускаются,
+  артикул/бренд скрываются, спецификации строятся через `_build_specifications`.
+- `PriceCalculationPanel.vue`: колонка «Скрыть арт./бренд» убрана; под каждой строкой —
+  строка «Для КП:» с тремя чек-боксами (компактно). В таблице калькуляции всё видно.
+- `QuotationPreviewModal.vue`: бренд в описании скрывается по `hide_brand`.
+- Тесты: 136 OK (skipped=1), `manage.py check` — no issues, `npm run build` — ✓ built.
+  Смоук по сборке 549: 4 строки, 4 спецификации, 1 описание, 5 карточек анализа; .docx 38 954 байт.
+
+### Правки по ревью (2026-12-29, часть 2)
+- **High — строка «Для КП» вне `v-for`**: обе строки (`<tr>` расчёта и `<tr class="quotation-flags-row">`) обёрнуты в `<template v-for="(item, idx) in items" :key="item._key">` — `item` снова в области видимости.
+- **Legacy-флаг**: при наличии `hide_article_brand` и отсутствии новых ключей оба флага принимают его значение (и `true`, и `false`); явные новые флаги (в т.ч. `False`) перекрывают legacy. Тест `test_legacy_hide_article_brand_maps_to_both_flags`.
+- **.docx и ручные SKU**: `sku_map` строится по объединению SKU из `assembly_lines` и строк расчёта — бренд/артикул скрываются и для ручных строк.
+- Убран неиспользуемый импорт в тесте.
+- Проверено: 137 OK (skipped=1), `npm run build` — ✓ built, смоук 549: .docx 38 954 байт, скрытие бренда работает.

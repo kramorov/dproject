@@ -24,6 +24,10 @@
   `build_assembly_compliance` (`configurator/services/compliance.py`); это же убирает
   дубли в предпросмотре КП. + тест `test_container_nodes_skipped_in_compliance`;
   `configurator/tests/runtests.py` — 133 OK (skipped=1).
+- **Сессия 2026-12-29 (часть 2, не закоммичено):** флаги КП на строке калькуляции —
+  `hide_in_quotation`, `hide_article_in_quotation`, `hide_brand_in_quotation`
+  (миграция `assemblies/0014`, применена к локальной БД); чек-боксы строкой «Для КП:»
+  в `PriceCalculationPanel.vue`; КП (preview + .docx) учитывает флаги.
 - **Не коммитить:** `db.sqlite3`, `package.json`, `package-lock.json`,
   `tasks-2026-12-28.txt` (и удалённые `tasks-2026-12-21..24.txt`,
   `session_202605*.json` — это не наша правка).
