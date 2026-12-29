@@ -19,6 +19,11 @@
     Новые файлы: `assemblies/migrations/0013_pricecalculationitem_hide_article_brand_and_more.py`
     (применена к локальной БД), `commercial/services/assembly_quotation_preview.py`,
     `frontend/src/apps/assemblies/components/QuotationPreviewModal.vue`.
+- **Сессия 2026-12-29 (не закоммичено):** «Анализ соответствия» — убраны узлы-контейнеры
+  (`accessory_meta.kind='slot'` и родители без собственного выбора) из
+  `build_assembly_compliance` (`configurator/services/compliance.py`); это же убирает
+  дубли в предпросмотре КП. + тест `test_container_nodes_skipped_in_compliance`;
+  `configurator/tests/runtests.py` — 133 OK (skipped=1).
 - **Не коммитить:** `db.sqlite3`, `package.json`, `package-lock.json`,
   `tasks-2026-12-28.txt` (и удалённые `tasks-2026-12-21..24.txt`,
   `session_202605*.json` — это не наша правка).

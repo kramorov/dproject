@@ -78,11 +78,23 @@ def build_assembly_compliance(assembly) -> dict:
         .select_related('equipment_type', 'selected_sku', 'parent')
         .order_by('level', 'path', 'id')
     )
+    # Узлы-контейнеры: тип-слот аксессуаров (`accessory_meta.kind='slot'`)
+    # и узлы с дочерними компонентами без собственного выбора
+    # (selected_sku/selected_product_specs пусты). Анализ таких узлов ведётся
+    # по детям — иначе карточка «Компонент не выбран» дублирует результат
+    # вложенных компонентов и уходит в предпросмотр КП.
+    all_components = list(components)
+    parent_ids = {cr.parent_id for cr in all_components if cr.parent_id is not None}
     cache: dict = {}
     options_cache: dict = {}
     result = []
-    for cr in components:
+    for cr in all_components:
         if cr.status == 'skipped' or not cr.equipment_type_id:
+            continue
+        has_selection = bool(cr.selected_sku_id or cr.selected_product_specs)
+        if not has_selection and (
+            (cr.accessory_meta or {}).get('kind') == 'slot' or cr.id in parent_ids
+        ):
             continue
         obj = _get_selected_object(cr)
         rows = _component_rows(cr, obj=obj, cache=cache, options_cache=options_cache)
@@ -92,7 +104,7 @@ def build_assembly_compliance(assembly) -> dict:
             'equipment_type_name': cr.equipment_type.name,
             'status': cr.status,
             'selected': _selected_info(obj),
-            'has_selection': bool(cr.selected_sku_id or cr.selected_product_specs),
+            'has_selection': has_selection,
             'rows': rows,
             'summary': _summarize_rows(rows),
         })

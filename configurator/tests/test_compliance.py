@@ -152,6 +152,66 @@ class ComplianceBranchTest(_ComplianceBase):
         self.assertIn('actuator_variety_id', names)
         self.assertTrue(any(r['assessment'] in ('exact', 'compatible', 'mismatch') for r in rows))
 
+    def test_container_nodes_skipped_in_compliance(self):
+        """Тип-слот и узел с детьми без собственного выбора не дают карточку
+        «Компонент не выбран» — анализ ведётся по вложенным компонентам."""
+        et = EquipmentType.objects.filter(code='directional-valve').first()
+        child_et = EquipmentType.objects.filter(code='fitting-thread-pipe').first()
+        if not et or not child_et:
+            self.skipTest('нет equipment_type directional-valve/fitting-thread-pipe')
+        a = self._assembly()
+        parent = ComponentRequirement.objects.create(
+            assembly=a, equipment_type=et, path='1', level=1, order=1,
+            status='selected', included=True,
+        )
+        slot = ComponentRequirement.objects.create(
+            assembly=a, equipment_type=child_et, parent=parent,
+            path='1/S1', level=2, order=2,
+            status='pending', included=True,
+            accessory_meta={'kind': 'slot', 'slot_code': 'test', 'role': 'fitting'},
+        )
+        child = ComponentRequirement.objects.create(
+            assembly=a, equipment_type=child_et, parent=slot,
+            path='1/S1/I3', level=3, order=3,
+            status='pending', included=True,
+            accessory_meta={'kind': 'port', 'role': 'fitting', 'position': 1},
+        )
+        data = build_assembly_compliance(a)
+        ids = [c['component_id'] for c in data['components']]
+        self.assertIn(child.id, ids)
+        self.assertNotIn(slot.id, ids)
+        self.assertNotIn(parent.id, ids)
+
+    def test_parent_with_selection_and_children_kept(self):
+        """Узел с детьми, но с собственным выбором (распределитель) остаётся
+        в анализе соответствия — фильтр контейнеров его не затрагивает."""
+        et = EquipmentType.objects.filter(code='directional-valve').first()
+        child_et = EquipmentType.objects.filter(code='fitting-silencer').first()
+        from sku.models import SKU
+        sku = SKU.objects.select_related('equipment_type').filter(
+            equipment_type=et, is_active=True,
+        ).first() if et else None
+        if not et or not child_et or not sku:
+            self.skipTest('нет данных directional-valve/fitting-silencer')
+        a = self._assembly()
+        parent = ComponentRequirement.objects.create(
+            assembly=a, equipment_type=et, path='1', level=1, order=1,
+            status='selected', included=True,
+            selected_sku=sku, selected_product_specs={'code': sku.code},
+        )
+        child = ComponentRequirement.objects.create(
+            assembly=a, equipment_type=child_et, parent=parent,
+            path='1/I2', level=2, order=2,
+            status='pending', included=True,
+            accessory_meta={'kind': 'port', 'role': 'silencer', 'position': 1},
+        )
+        data = build_assembly_compliance(a)
+        ids = [c['component_id'] for c in data['components']]
+        self.assertIn(parent.id, ids)
+        self.assertIn(child.id, ids)
+        by_id = {c['component_id']: c for c in data['components']}
+        self.assertTrue(by_id[parent.id]['has_selection'])
+
     def test_component_requires_bulk_delete(self):
         a = self._assembly()
         res = delete_assemblies([a.id])

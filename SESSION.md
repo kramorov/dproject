@@ -1360,3 +1360,25 @@ runtests.py 57 OK, manage.py check OK,
   `python manage.py check` — no issues, `npm run build` — ✓ built.
 - UI-смоук `/selector/complex/549` под `test100500`: попап открывается, настройки/секции
   работают, ошибок доступа нет.
+
+# SESSION — 2026-12-29 (анализ соответствия: дублирование узлов-слотов)
+
+## Что сделано
+- `configurator/services/compliance.py` (`build_assembly_compliance`): узлы-контейнеры
+  больше не попадают в «Анализ соответствия»:
+  - тип-слоты аксессуаров (`accessory_meta.kind == 'slot'`);
+  - любые узлы с дочерними компонентами, у которых нет собственного выбора
+    (`selected_sku`/`selected_product_specs` пусты).
+  Карточка-дубль с «Компонент не выбран» уходила в том числе в предпросмотр КП
+  (`_build_compliance` в `commercial/services/assembly_quotation_preview.py`
+  использует тот же `build_assembly_compliance`).
+- Тест `ComplianceBranchTest.test_container_nodes_skipped_in_compliance`.
+
+## Проверено (2026-12-29)
+- Сборка 549 (до/после): карточки-слоты `5277 fitting-thread-pipe`,
+  `5279 fitting-silencer`, `5282 cable-gland` убраны, остались реальные
+  компоненты 5273/5278/5280/5281/5283.
+- `GET /api/configurator/assemblies/549/compliance/` (живой сервер) — без слотов.
+- `build_assembly_quotation_preview(549, compliance=True)` — 5 компонентов (без слотов).
+- `python configurator/tests/runtests.py` — 133 OK (skipped=1), EXIT=0.
+- `python manage.py check` — no issues.
